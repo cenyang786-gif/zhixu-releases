@@ -7,7 +7,8 @@ from engine import TYPES
 ROOT=Path(os.getenv('STUDY_DATA','data')).resolve()
 ROOT.mkdir(parents=True,exist_ok=True)
 DB=ROOT/'study.sqlite3'
-pool=ThreadPoolExecutor(1)
+IMPORT_LIMIT=3
+pool=ThreadPoolExecutor(max_workers=IMPORT_LIMIT,thread_name_prefix='import')
 def dump(d):return json.dumps(d,ensure_ascii=False,separators=(',',':'))
 def load(d):return json.loads(d)
 def now():return int(time.time())
@@ -294,7 +295,8 @@ def listing(c,b=0):
     sql="""select q.*,coalesce(nullif(q.subject_override,''),f.subject) subject,count(i.at) attempts, sum(case when json_extract(i.result,'$.score')=100 then 1 else 0 end) correct,
     sum(case when json_extract(i.result,'$.score')<100 then 1 else 0 end) errors,max(i.at) last
     from questions q join files f on f.id=q.f left join items i on i.q=q.id """
-    out=allrows(c,sql+('where q.b=? ' if b else '')+'group by q.id order by q.id',*([b] if b else []))
+    # File IDs follow selection order; question IDs now reflect worker completion.
+    out=allrows(c,sql+('where q.b=? ' if b else '')+'group by q.id order by q.f,q.id',*([b] if b else []))
     for r in out:
         r.update(public(load(r.pop('data'))))
         r['level']='重点复习' if r['focus'] else '已掌握' if r['master'] else '不熟悉' if r['attempts'] else '未做'

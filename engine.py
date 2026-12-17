@@ -3,7 +3,7 @@ import os,json,re,base64,time,threading,io
 from pathlib import Path
 from urllib.parse import urlsplit
 import requests
-from dotenv import load_dotenv,set_key
+from dotenv import dotenv_values,set_key
 import win32crypt
 from functools import lru_cache
 from string import Template
@@ -30,8 +30,7 @@ def load_prompt(name,**values):
         raise PromptError(f'提示词变量无效：{name}') from exc
 
 
-ENV=Path('.env').resolve()
-load_dotenv(ENV)
+ENV=Path(__file__).resolve().with_name('.env')
 TYPES="单项选择题 多项选择题 判断题 填空题 名词解释题 简答题 论述题 计算题 分析题 画图题 编程题 其他题型".split()
 DEFAULT='https://api.deepseek.com/chat/completions'
 ROUTES={'chat':'chat/completions','messages':'messages','responses':'responses'}
@@ -62,19 +61,15 @@ def endpoint(raw,protocol):
     return raw if raw.endswith('/'+ROUTES[protocol]) else raw+'/'+ROUTES[protocol]
 
 def startup():
-    value=os.getenv('STUDY_AI_DPAPI')
-    if value:
-        try:
-            decoded=win32crypt.CryptUnprotectData(base64.b64decode(value),None,None,None,0)[1]
-            return json.loads(decoded)
-        except Exception:return {}
-    key=os.getenv('DEEPSEEK_API_KEY') or os.getenv('AI_KEY')
-    if key:
-        proto=os.getenv('AI_PROTOCOL','chat')
-        return dict(key=key,model=os.getenv('AI_MODEL','deepseek-flash'),protocol=proto,
-            url=endpoint(DEFAULT if os.getenv('DEEPSEEK_API_KEY') else os.getenv('AI_URL',DEFAULT),proto),
-            vision=os.getenv('AI_VISION','1')=='1')
-    return {}
+    # Restore only a connection saved by this installation, never inherited keys.
+    if os.getenv('PYTHON_DOTENV_DISABLED','').lower() in ('1','true','yes','on'):return {}
+    try:
+        value=dotenv_values(ENV,interpolate=False).get('STUDY_AI_DPAPI')
+        if not value:return {}
+        decoded=win32crypt.CryptUnprotectData(base64.b64decode(value,validate=True),None,None,None,1)[1]
+        conf=json.loads(decoded)
+        return conf if isinstance(conf,dict) and conf.get('key') else {}
+    except Exception:return {}
 
 current=startup()
 condition='已配置' if current else '未连接'
@@ -92,7 +87,6 @@ def save(conf):
     token=base64.b64encode(encrypted).decode()
     with lock:
         set_key(str(ENV),'STUDY_AI_DPAPI',token)
-        os.environ['STUDY_AI_DPAPI']=token
         current=conf
         condition='已连接' if conf else '未连接'
 

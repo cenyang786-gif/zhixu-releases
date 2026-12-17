@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后退出并重启即可。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n新增左侧及顶部横向导航切换、白天与黑夜模式。导航栏有快捷开关，也可在设置的「外观与导航」中选择。自动保存显示偏好，优化窄窗口的标题和数字排版。练习前可查看可练题数，智能复习没有到期题时可一键练当前范围。'
+    notes+='\n\n- 多文件导入支持并行上传和处理，每次最多 3 份。上传失败后可直接重试。\n- 从练习返回收藏夹时恢复筛选、页码和滚动位置。点击「返回上页」可回到之前的页面。\n- 首次连接 AI 请手动填写自己的密钥。已在软件中加密保存的连接继续有效。此前仅使用环境变量或明文配置的用户，请在「连接 AI」中重新验证并保存。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes

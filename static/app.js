@@ -17,6 +17,31 @@ const date=t=>new Date(t*1000).toLocaleString('zh-CN',{month:'numeric',day:'nume
 const pending=f=>!['待核对','已核对','解析失败'].includes(f.state)
 let S,route,bid,toastTimer,poll,ticker,filter={},pageNo=0,renderId=0,activeRunId=0,pendingFilter=null
 function goFiltered(path,f){pendingFilter=f;go(path)}
+let favoriteOrigin=null,favoriteList=null
+function viewSnapshot(){
+ return {path:route+(bid?'/'+bid:''),filter:{...filter},pageNo,scroll:window.scrollY,selected:[...selectedRuns]}
+}
+function favoriteNavigation(dest){
+ if(dest==='favorites'){
+  if(route==='favorites')return viewSnapshot()
+  if(route==='practice'&&current?.run.id===bid&&collectionFor(current.run)?.route==='favorites'){
+   if(!favoriteList)favoriteOrigin=current.run.b?{path:'bank/'+current.run.b}:null
+   return favoriteList
+  }
+  favoriteOrigin=route?viewSnapshot():null
+  favoriteList=null
+ }else if(route==='favorites'&&dest.startsWith('practice/')&&favoriteOrigin?.path!==dest){
+  favoriteList=viewSnapshot()
+ }else if(route==='favorites'){
+  const origin=favoriteOrigin
+  favoriteOrigin=favoriteList=null
+  if(origin?.path===dest)return origin
+ }else if(!dest.startsWith('practice/')){
+  favoriteOrigin=favoriteList=null
+ }
+ return null
+}
+function leaveFavorites(){go(favoriteOrigin?.path||'home')}
 function jumpBankLevel(level){filter={subject:filter.subject||'',level};pageNo=0;listQuestions();$('#questions')?.scrollIntoView({behavior:'smooth',block:'start'})}
 const bank=id=>S.banks.find(x=>x.id==id),file=id=>S.files.find(x=>x.id==id),question=id=>S.questions.find(x=>x.id==id)
 const pool=id=>S.questions.filter(q=>!id||q.b==id)
@@ -32,7 +57,7 @@ function say(msg){
 }
 async function api(op,data={}){
  const form=data instanceof FormData
- const r=await fetch(form?'/upload':'/api/'+op,{method:'POST',headers:form?{'X-Study':1}:{'X-Study':1,'Content-Type':'application/json'},body:form?data:JSON.stringify(data)})
+ const r=await fetch(form?(op==='file'?'/upload/file':'/upload'):'/api/'+op,{method:'POST',headers:form?{'X-Study':1}:{'X-Study':1,'Content-Type':'application/json'},body:form?data:JSON.stringify(data)})
  const v=await r.json().catch(()=>({error:'服务返回异常 '+r.status}))
  if(!r.ok||v.error&&op!='report')throw Error(v.error||'操作失败')
  return v
@@ -141,7 +166,13 @@ function init(){
 async function render(quiet=false){
  const seq=++renderId
  clearTimeout(poll);clearInterval(ticker)
- if(!quiet){selectedRuns.clear();filter=pendingFilter||{};pendingFilter=null;pageNo=0;window.scrollTo(0,0);modal.close()}
+ const restore=quiet?null:favoriteNavigation(location.hash.slice(1)||'home')
+ if(!quiet){
+  selectedRuns.clear()
+  for(const id of restore?.selected||[])selectedRuns.add(id)
+  filter=pendingFilter||restore?.filter||{};pendingFilter=null;pageNo=restore?.pageNo||0
+  window.scrollTo(0,0);modal.close()
+ }
  const data=await api('state')
  if(seq!==renderId)return
  S=data
@@ -154,17 +185,23 @@ async function render(quiet=false){
  showUpdateNotice()
  sidebar()
  if(importDraft&&route!='ai'&&importDraft.path===(location.hash.slice(1)||'home'))restoreImport()
- if(route=='practice')return practice(bid)
- if(route=='report')return report(bid)
- if(route=='bank'&&bank(bid))bankPage()
+ if(route=='practice'){
+  if(!S.runs.some(r=>r.id===bid))return go('home')
+  await practice(bid)
+ }
+ else if(route=='report')await report(bid)
+ else if(route=='bank'&&bank(bid))bankPage()
  else if(route=='home')home()
  else if(route=='banks')banks()
  else if(route=='history')historyPage()
- else if(route=='ai'){connectionPage();paint();return}
+ else if(route=='ai')connectionPage()
  else if(route=='settings')settings()
  else if(['all','wrong','favorites','focus','master'].includes(route))questionPage()
  else return go('home')
- paint()
+ if(seq!==renderId)return
+ if(!['practice','report'].includes(route))paint()
+ if(restore?.scroll)window.scrollTo(0,restore.scroll)
+ if(['practice','report','ai'].includes(route))return
  if(S.files.some(pending))poll=setTimeout(()=>render(true),2500)
 }
 function stats(qs){
@@ -380,21 +417,53 @@ function upload(id=0,initialBatch){
 }
 function targetName(){$('#nameBox').hidden=!!$('#target').value}
 async function sendFiles(btn){
- const data=new FormData()
- if(!$('#uploads').files.length)return say('请选择资料')
- const selected=[...$('#uploads').files]
- if(selected.length>499)return say('每批最多 499 份资料，请分批导入')
- if(selected.reduce((sum,f)=>sum+f.size,0)>=512*1024*1024)return say('本批资料超过 512 MB，请分批导入')
- for(const f of selected)data.append('files',f,f.name)
+ const files=[...$('#uploads').files],data=new FormData()
+ if(!files.length)return say('请选择资料')
+ if(files.length>499)return say('每批最多 499 份资料，请分批导入')
+ if(files.reduce((sum,f)=>sum+f.size,0)>=512*1024*1024)return say('本批资料超过 512 MB，请分批导入')
  for(const el of $$('.courseInput'))data.append('subjects',el.dataset.changed?el.value.trim():'')
  data.append('b',$('#target').value)
  data.append('name',$('#newName').value)
+ const original=btn.innerHTML,tokens=[]
+ let next=0,done=0,failure
+ async function worker(){
+  while(!failure&&next<files.length){
+   const i=next++,part=new FormData()
+   part.append('files',files[i],files[i].name)
+   try{
+    tokens[i]=(await api('file',part)).token
+    btn.textContent='已上传 '+(++done)+' / '+files.length
+   }catch(e){failure??=Error(files[i].name+'：'+e.message)}
+  }
+ }
+ const prevent=e=>e.preventDefault()
+ modal.addEventListener('cancel',prevent)
+ modal.inert=true
  btn.disabled=true
+ btn.textContent='已上传 0 / '+files.length
  try{
+  if(files.length===1)data.append('files',files[0],files[0].name)
+  else{
+   await Promise.all(Array.from({length:Math.min(3,files.length)},worker))
+   // Use selection order, not request completion order, for subjects and duplicates.
+   for(const token of tokens)if(token)data.append('tokens',token)
+   if(failure){
+    data.append('cancel','1')
+    if(data.has('tokens'))await api('',data).catch(()=>{})
+    throw failure
+   }
+   btn.textContent='正在加入题库…'
+  }
   const res=await api('',data)
   go('bank/'+res.b)
   if(res.skipped?.length)say('重复提交，已跳过：'+res.skipped.map(x=>x.name).join('、'))
- }finally{btn.disabled=false}
+ }catch(e){say(e.message)}
+ finally{
+  modal.removeEventListener('cancel',prevent)
+  modal.inert=false
+  btn.disabled=false
+  btn.innerHTML=original
+ }
 }
 
 
@@ -416,7 +485,8 @@ function questionPage(){
  const group=collectionFor()
  if(group){
   const unfinished=S.runs.find(r=>r.mode===group.mode&&!r.done&&(!filter.b||r.b==filter.b)&&(!filter.subject||r.subject===filter.subject))
-  main.innerHTML=head(group.title,'<div id="favoriteActions" class="row wrap"></div>',tiny(group.field==='master'?'连续答对 3 次或手动标记后加入。答错或部分正确时移出，不会清除收藏和手动标记的「不会」。':'练习包含筛选后的所有分页。开始后，标记变动在下一轮生效。'))+
+  const back=route==='favorites'?button(favoriteOrigin?'返回上页':'返回首页','leaveFavorites()','arrow-left'):''
+  main.innerHTML=head(group.title,back+'<div id="favoriteActions" class="row wrap"></div>',tiny(group.field==='master'?'连续答对 3 次或手动标记后加入。答错或部分正确时移出，不会清除收藏和手动标记的「不会」。':'练习包含筛选后的所有分页。开始后，标记变动在下一轮生效。'))+
    (unfinished?card('上次练习',runList([unfinished])):'')+'<section id="questions"></section>'
   listQuestions()
   return
@@ -448,7 +518,10 @@ function listQuestions(){
 }
 function pager(n,fn){return '<div class="actions">'+(pageNo?button('上一页','pageNo--;'+fn):'')+tiny('第 '+(pageNo+1)+' / '+Math.ceil(n/25)+' 页')+((pageNo+1)*25<n?button('下一页','pageNo++;'+fn):'')+'</div>'}
 async function flag(id,k){await api('flag',{id,k});await render(true)}
-async function single(id){const r=await api('new',{id,b:question(id).b,mode:'单题练习'});go('practice/'+r.r)}
+async function single(id){
+ const r=await api('new',{id,b:question(id).b,mode:'单题练习'})
+ go('practice/'+r.r)
+}
 function resultLabel(s){return s==null?'未评分':s==100?'正确':s?'得分 '+s:'错误'}
 function logList(rows){return rows.map(h=>'<button class="list" onclick="openPast('+h.r+','+h.n+')"><div class="grow"><div class="excerpt">'+esc(question(h.q)?.body||'原图题目')+'</div>'+tiny(date(h.at))+'</div>'+tag(resultLabel(h.score),h.score==null?'':h.score==100?'green':'red')+'</button>').join('')||empty('暂无作答')}
 function historyOf(id){pop('作答历史',logList(S.history.filter(x=>x.q==id)))}
@@ -500,7 +573,7 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.6'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.7'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>关闭服务后，复制整个 data 文件夹即可备份原始资料、题库和学习记录。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已评分作答次数计算，部分得分计为未完全正确。'))
  updatePanel('state')

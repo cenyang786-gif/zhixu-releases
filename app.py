@@ -1,5 +1,6 @@
-import os,random,io,re,base64,uuid,threading,traceback,sys,hashlib
+import os,random,io,re,base64,uuid,threading,traceback,sys,hashlib,tempfile
 from collections import defaultdict
+from contextlib import ExitStack
 from urllib.parse import urlparse
 from PIL import Image,ImageOps
 from flask import Flask,request,send_file,abort,render_template_string
@@ -41,19 +42,67 @@ def home():
     html=(Path(app.static_folder)/'index.html').read_text('utf-8')
     return render_template_string(html,theme=theme,nav=nav)
 
+upload_slots=threading.BoundedSemaphore(IMPORT_LIMIT)
+upload_lock=threading.Lock()
+uploads={}
+
+def stage_file(f,folder):
+    name=Path(f.filename).name
+    check(Path(name).suffix.lower()[1:] in documents.FORMATS,'不支持该文件格式')
+    path=folder/(uuid.uuid4().hex+Path(name).suffix.lower())
+    digest=hashlib.sha256()
+    with path.open('xb') as out:
+        while chunk:=f.read(1024*1024):
+            digest.update(chunk)
+            out.write(chunk)
+    return name,path,digest.hexdigest()
+
+@app.post('/upload/file')
+def upload_file():
+    # Keep uncommitted files outside the bank until the whole batch is ready.
+    with upload_slots:
+        f=request.files.get('files')
+        check(f is not None,'请选择文件')
+        tmp=tempfile.TemporaryDirectory(dir=ROOT)
+        try:
+            record=stage_file(f,Path(tmp.name))
+            token=uuid.uuid4().hex
+            with upload_lock:uploads[token]=(tmp,record,time.monotonic())
+            return dict(token=token)
+        except Exception:
+            tmp.cleanup()
+            raise
+
+def expire_uploads():
+    cutoff=time.monotonic()-3600
+    with upload_lock:
+        stale=[uploads.pop(k) for k in list(uploads) if uploads[k][2]<cutoff]
+    for tmp,_,_ in stale:tmp.cleanup()
+
 @app.post('/upload')
 def upload():
-    files=request.files.getlist('files')
-    check(files,'请选择文件')
+    tokens=request.form.getlist('tokens')
+    if tokens:
+        with upload_lock:
+            check(len(set(tokens))==len(tokens) and all(k in uploads for k in tokens),'上传已过期，请重新选择文件')
+            staged=[uploads.pop(k) for k in tokens]
+        try:
+            if request.form.get('cancel')=='1':return {}
+            return register_files([record for _,record,_ in staged])
+        finally:
+            for tmp,_,_ in staged:tmp.cleanup()
+    # Existing clients can still send an entire multipart batch.
+    with upload_slots,tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        files=request.files.getlist('files')
+        check(files,'请选择文件')
+        return register_files([stage_file(f,Path(folder)) for f in files])
+
+def register_files(payloads):
     labels=request.form.getlist('subjects')
-    check(not labels or len(labels)==len(files),'学科与文件数量不符，请重新选择')
-    for f in files:check(Path(f.filename).suffix.lower()[1:] in documents.FORMATS,'不支持该文件格式')
+    check(not labels or len(labels)==len(payloads),'学科与文件数量不符，请重新选择')
     force=request.form.get('force')=='1'
-    payloads=[]
-    for n,f in enumerate(files):
-        raw=f.read()
-        payloads.append((Path(f.filename).name,raw,hashlib.sha256(raw).hexdigest(),labels[n] if labels else ''))
-    with db(True) as c:
+    # Roll back moved files as well as database rows on a failed batch commit.
+    with ExitStack() as rollback,db(True) as c:
         b=int(request.form.get("b") or 0)
         if b:get(c,'banks',b)
         existing=allrows(c,"select f.id,f.b,f.name,f.sha256,b.name as bank_name from files f join banks b on b.id=f.b where f.sha256!=''")
@@ -63,7 +112,7 @@ def upload():
         fresh=[]
         dups=[]
         seen_batch=set()
-        for name,raw,digest,custom_label in payloads:
+        for n,(name,path,digest) in enumerate(payloads):
             if not force:
                 hit=None
                 if digest in seen_batch:
@@ -76,19 +125,22 @@ def upload():
                     dups.append(hit)
                     continue
             seen_batch.add(digest)
-            fresh.append((name,raw,digest,custom_label))
+            fresh.append((name,path,digest,labels[n] if labels else ''))
         if not fresh and dups:
             parts=[f"「{d['name']}」（已存在于「{d['bank_name']}」）" for d in dups]
             return dict(duplicate=True,duplicates=dups,error='重复提交：'+'、'.join(parts)+'，无需重复导入'),409
         if not b:b=put(c,'banks',name=request.form.get('name','').strip() or Path(fresh[0][0]).stem,time=now())
         ids=[]
         known=subject_names(c,b)
-        for name,raw,digest,custom_label in fresh:
+        for name,staged,digest,custom_label in fresh:
             custom=subjects.clean(custom_label) if custom_label else ''
             label,reason=(custom,'手动指定') if custom else subjects.infer(name,known=known)
-            path=uuid.uuid4().hex+Path(name).suffix.lower()
-            (ROOT/path).write_bytes(raw)
+            path=staged.name
+            staged.rename(ROOT/path)
+            rollback.callback((ROOT/path).unlink,missing_ok=True)
             ids.append(put(c,'files',b=b,name=name,path=path,state='排队中',subject=label,subject_reason=reason,sha256=digest))
+        c.commit()
+        rollback.pop_all()
     for i in ids:pool.submit(import_file,i)
     return dict(b=b,ids=ids,skipped=dups)
 @app.get('/source/<int:f>')
@@ -639,6 +691,7 @@ def api(op):
 def timer():
     while True:
         time.sleep(3)
+        expire_uploads()
         with db() as c:ids=allrows(c,"select id from runs where done=0 and deadline>0 and deadline<=?",now())
         for r in ids:
             try:session(dict(r=r['id']))

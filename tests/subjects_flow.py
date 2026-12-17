@@ -29,7 +29,12 @@ def upload(items,b=0):
     d.add('b',str(b))
     r=client.post('/upload',data=d,headers={'X-Study':'1'})
     assert r.status_code==200
-    app.pool.submit(lambda:None).result(timeout=12)
+    deadline=time.monotonic()+12
+    while True:
+        states=[f['state'] for f in req('state')['files'] if f['id'] in r.json['ids']]
+        if len(states)==len(r.json['ids']) and all(s=='待核对' for s in states):break
+        assert '解析失败' not in states and time.monotonic()<deadline,states
+        time.sleep(.05)
     return r.json['b']
 
 def old_schema():
@@ -121,6 +126,7 @@ with sync_playwright() as pw:
     t.wait_for_selector('#clock')
     assert t.locator('.numbers button').count()==1
     click('返回题库')
+    t.wait_for_selector('.courseCard')
     click('全部题目')
     t.locator('#subjectFilter').select_option('软件工程')
     assert t.locator('.qrow').count()==1

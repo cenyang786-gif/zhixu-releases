@@ -15,11 +15,17 @@ os.environ['PYTHON_DOTENV_DISABLED']='1'
 for key in ['STUDY_AI_DPAPI','AI_KEY','DEEPSEEK_API_KEY']:os.environ.pop(key,None)
 import engine
 engine.ENV=base/'.env'
+os.environ.pop('PYTHON_DOTENV_DISABLED',None)
 engine.current={}
 import app
 client=app.app.test_client()
 headers={'X-Study':'1'}
 token='test-'+secrets.token_hex(20)
+with patch.dict(os.environ,{'AI_KEY':token,'DEEPSEEK_API_KEY':token}):
+    assert not engine.startup()
+    engine.ENV.write_text('AI_KEY='+token+'\nDEEPSEEK_API_KEY='+token+'\n')
+    assert not engine.startup()
+    engine.ENV.unlink()
 class Response:
     def __init__(self,obj,status=200):self.obj=obj;self.status_code=status
     def json(self):return self.obj
@@ -65,6 +71,13 @@ with patch.object(engine.requests,'post',service):
     assert connection(action='save').status_code==200
     assert token not in engine.ENV.read_text() and token not in client.post('/api/state',headers=headers,json={}).text
     assert engine.startup()['key']==token
+    from dotenv import dotenv_values
+    encrypted=dotenv_values(engine.ENV)['STUDY_AI_DPAPI']
+    with patch.dict(os.environ,{'STUDY_AI_DPAPI':encrypted}):
+        with patch.object(engine,'ENV',base/'other.env'):
+            assert not engine.startup()
+            engine.ENV.write_text('STUDY_AI_DPAPI=${STUDY_AI_DPAPI}\n')
+            assert not engine.startup()
     assert connection(key='').status_code==200
     size=len(calls)
     for invalid in ['http://test.invalid','https://malicious.invalid','https://a:b@x.invalid','https://test.invalid?api_key=oops','https://api.deepseek.com/other']:

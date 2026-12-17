@@ -1,17 +1,27 @@
-import sys,subprocess,re,io
+import sys,subprocess,re,io,threading
 from pathlib import Path
 from engine import ocr,CloudError
 import pymupdf as fitz
 from PIL import Image,ImageOps
 
 FORMATS='pdf doc docx txt jpg jpeg png ppt pptx xls xlsx'.split()
+pdf_lock=threading.Lock()
+
 def preview(path,num):
     if path.suffix in ('.jpg','.jpeg','.png'):
         return ImageOps.exif_transpose(Image.open(path)).convert("RGB")
-    with fitz.open(path.with_suffix('.pdf')) as doc:
+    with pdf_lock,fitz.open(path.with_suffix('.pdf')) as doc:
         page=doc[num-1]
         pix=page.get_pixmap(matrix=fitz.Matrix(2,2),colorspace=fitz.csRGB,alpha=False)
         return Image.frombytes("RGB",(pix.width,pix.height),pix.samples)
+
+def pdf_page(doc,index):
+    page=doc[index]
+    txt=page.get_text(sort=True)
+    images=page.get_image_info()
+    if not txt.strip() or (len(txt.strip())<30 and any(fitz.Rect(i['bbox']).get_area()>.45*page.rect.get_area() for i in images)):
+        return txt,'OCR'
+    return txt,'图文' if images or page.get_drawings() else '文字'
 
 def sheet(rows):
     rows=[[str(c if c is not None else '') for c in row] for row in rows]
@@ -70,15 +80,19 @@ def pages(path):
                         yield '\n'.join(getattr(s,'text','') for s in slide.shapes),'幻灯片文本回退'
                     return
                 raise
-        with fitz.open(path.with_suffix('.pdf')) as doc:
-            for page in doc:
+        # Serialize native PDF calls with previews, never network OCR or DB writes.
+        with pdf_lock:
+            doc=fitz.open(path.with_suffix('.pdf'))
+            count=len(doc)
+        try:
+            for index in range(count):
+                txt=''
                 try:
-                    txt=page.get_text(sort=True)
-                    images=page.get_image_info()
-                    if not txt.strip() or (len(txt.strip())<30 and any(fitz.Rect(i['bbox']).get_area()>.45*page.rect.get_area() for i in images)):
-                        yield ocr(preview(path,page.number+1)) or txt,'OCR'
-                    else:
-                        yield txt,'图文' if images or page.get_drawings() else '文字'
+                    with pdf_lock:txt,mode=pdf_page(doc,index)
+                    if mode=='OCR':txt=ocr(preview(path,index+1)) or txt
+                    yield txt,mode
                 except CloudError as e:yield txt or '',"识别失败 · "+str(e)
                 except Exception as e:yield '',"读取失败 "+type(e).__name__
+        finally:
+            with pdf_lock:doc.close()
 

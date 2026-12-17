@@ -3,7 +3,7 @@ import subprocess,tempfile,zipfile,os,sys,json
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 target=json.loads((root/'update-channel.json').read_text())['version']
-previous='1.3.5' if '--from-135' in sys.argv else '1.3.4' if '--from-134' in sys.argv else '1.3.3' if '--from-133' in sys.argv else '1.3.2'
+previous=next((f'1.3.{i}' for i in range(6,2,-1) if f'--from-13{i}' in sys.argv),'1.3.2')
 with tempfile.TemporaryDirectory() as work:
     with zipfile.ZipFile(root/f'dist/知序刷题-{previous}-Windows-x64.zip') as z:z.extractall(work)
     place=Path(work)/'知序刷题'
