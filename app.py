@@ -2,7 +2,7 @@ import os,random,io,re,base64,uuid,threading,traceback,sys,hashlib
 from collections import defaultdict
 from urllib.parse import urlparse
 from PIL import Image,ImageOps
-from flask import Flask,request,send_file,abort
+from flask import Flask,request,send_file,abort,render_template_string
 from storage import *
 import engine,grade
 
@@ -34,7 +34,13 @@ def protection(r):
 def instance():
     return hashlib.sha256(str(Path(__file__).resolve().parent).lower().encode()).hexdigest()[:20]
 @app.get('/')
-def home():return app.send_static_file('index.html')
+def home():
+    with db() as c:
+        prefs=c.execute('select theme,nav from appearance where id=1').fetchone()
+    theme,nav=prefs or ('light','side')
+    html=(Path(app.static_folder)/'index.html').read_text('utf-8')
+    return render_template_string(html,theme=theme,nav=nav)
+
 @app.post('/upload')
 def upload():
     files=request.files.getlist('files')
@@ -224,7 +230,7 @@ def edit_answer(c,d):
             if img_name or crop:recompute_question_stats(c,row['id'])
     return disclosed(c,q)
 
-def newrun(c,d):
+def practice_scope(c,d):
     b=d['b']
     mode=d['mode']
     mark={'收藏题目':'fav','不会的题':'focus','已掌握':'master'}.get(mode)
@@ -234,7 +240,6 @@ def newrun(c,d):
         get(c,'banks',b)
     qs=listing(c,b)
     if mark:
-        qs=[q for q in qs if q[mark]]
         if 'previous' in d:
             previous=get(c,'runs',d['previous'])
             check(previous['mode']==mode,'请选择相同类型的练习')
@@ -244,7 +249,6 @@ def newrun(c,d):
             check(isinstance(d['ids'],list) and all(type(i)==int for i in d['ids']))
             ids=set(d['ids'])
             qs=[q for q in qs if q['id'] in ids]
-        check(qs,f'当前范围没有{mode}，请调整筛选条件')
     subject=d.get('subject') or ''
     if mode=='单题练习' and d.get('id'):
         subject=next((q['subject'] for q in qs if q['id']==d['id']),'')
@@ -256,10 +260,21 @@ def newrun(c,d):
     filters={'未做题目':lambda q:not q['attempts'],'错题重做':lambda q:q['wrong'],'历史错题':lambda q:q['errors'],
         '不熟悉':lambda q:q['level']=='不熟悉','重点复习':lambda q:q['focus'],
         '智能复习':lambda q:q['focus'] or (q['attempts'] and q['due']<=now())}
-    if mode in filters:qs=list(filter(filters[mode],qs))
     if mode not in ('顺序全量','随机全量','错题优先全量'):
         for key in ('type','chapter','topic','id'):
             if d.get(key):qs=[q for q in qs if q[key]==d[key]]
+    scope=qs
+    if mark:qs=[q for q in scope if q[mark]]
+    elif mode in filters:qs=list(filter(filters[mode],scope))
+    return b,subject,scope,qs
+
+def newrun(c,d):
+    mode=d['mode']
+    b,subject,scope,qs=practice_scope(c,d)
+    if mode=='智能复习' and scope and not qs:
+        raise ValueError(f'当前范围共 {len(scope)} 题，没有到期或标记不会的题。可切换到「按条件练习」。')
+    if mode in ('收藏题目','不会的题','已掌握'):
+        check(qs,f'当前范围没有{mode}，请调整筛选条件')
     check(qs,'没有符合条件的题目')
     deadline=0
     if mode=='随机全量' or (d.get('random') and '全量' not in mode):random.shuffle(qs)
@@ -455,6 +470,16 @@ def batch_review(c,ids):
 @app.post('/api/<op>')
 def api(op):
     d=request.get_json()
+    if op=='range-preview':
+        with db() as c:
+            _,_,scope,qs=practice_scope(c,d)
+        return dict(total=len(scope),available=len(qs),attempted=sum(bool(q['attempts']) for q in scope))
+    if op=='appearance':
+        theme,nav=d.get('theme'),d.get('nav')
+        check(theme in ('light','dark') and nav in ('side','top'),'无效的外观设置')
+        with db(True) as c:
+            c.execute('insert or replace into appearance(id,theme,nav) values(1,?,?)',(theme,nav))
+        return dict(theme=theme,nav=nav)
     if op=='update':
         import updates
         return updates.request_update(d)

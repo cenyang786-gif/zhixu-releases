@@ -75,14 +75,58 @@ function updateNavCounts(){
   badge.textContent=count||''
  }
 }
+const displayOptions={
+ nav:{side:['panel-left','左侧导航'],top:['panel-top','顶部导航']},
+ theme:{light:['sun','白天模式'],dark:['moon','黑夜模式']}
+}
+const displayState=document.documentElement.dataset
+let savingAppearance=Promise.resolve()
+function displayTools(){
+ return Object.entries(displayOptions).map(([key,choices])=>{
+  const next=Object.keys(choices).find(value=>value!==displayState[key])
+  const [symbol,label]=choices[next]
+  return '<button title="切换到'+label+'" aria-label="切换到'+label+'" onclick="setAppearance(\''+key+'\',\''+next+'\')">'+icon(symbol,17)+'<span>'+label+'</span></button>'
+ }).join('')
+}
+function appearancePanel(){
+ const rows=Object.entries(displayOptions).map(([key,choices])=>{
+  const title=key==='nav'?'导航位置':'显示模式'
+  return '<div class="displayRow"><b>'+title+'</b><div role="group" aria-label="'+title+'">'+
+   Object.entries(choices).map(([value,[symbol,label]])=>
+   '<button data-choice="'+value+'" aria-pressed="'+(displayState[key]===value)+'" onclick="setAppearance(\''+key+'\',\''+value+'\')">'+icon(symbol,17)+label+'</button>'
+   ).join('')+'</div></div>'
+ }).join('')
+ return card('外观与导航',rows)
+}
+function alignNav(){
+ if(displayState.nav!=='top')return
+ const rail=side.querySelector('nav'),active=rail?.querySelector('.active')
+ if(active)rail.scrollLeft=active.offsetLeft-(rail.clientWidth-active.offsetWidth)/2
+}
+function setAppearance(key,value){
+ if(displayState[key]===value)return
+ displayState[key]=value
+ if(key==='nav')document.body.classList.remove('menu')
+ const controls=$('.displayTools')
+ const focused=controls.contains(document.activeElement)
+ controls.innerHTML=displayTools()
+ if(focused)controls.querySelectorAll('button')[key==='nav'?0:1].focus({preventScroll:true})
+ for(const el of $$('[data-choice]'))el.setAttribute('aria-pressed',String([displayState.theme,displayState.nav].includes(el.dataset.choice)))
+ paint()
+ alignNav()
+ const prefs={theme:displayState.theme,nav:displayState.nav}
+ savingAppearance=savingAppearance.then(()=>api('appearance',prefs)).catch(()=>say('外观已切换，但未能保存，请稍后重试。'))
+}
 function sidebar(){
  const active=['bank','report','practice'].includes(route)?'banks':route
  const r=route!='practice'?activeRun():null
  const resumeBtn=r?'<button class="resumeSide" onclick="go(\'practice/'+r.id+'\')"><span class="liveDot"></span><span class="grow"><b>返回做题</b><small>'+esc((r.subject&&r.subject!='*'?r.subject:'全部学科')+' · '+(r.pos+1)+'/'+r.total)+'</small></span>'+icon('arrow-right',16)+'</button>':''
- side.innerHTML='<div class="logo"><img src="/static/mark.svg" width="38">知序<span>智能刷题</span></div>'+resumeBtn+'<nav>'+nav.map(([key,i,s])=>button('<span>'+s+'</span>'+(['wrong','focus','master'].includes(key)?'<b data-count="'+key+'"></b>':''),"go('"+key+"')",i,active==key?'active':'')).join('')+'</nav><footer><span class="dot"></span>本地存储已连接</footer>'
+ side.innerHTML='<div class="logo"><img src="/static/mark.svg" width="38">知序<span>智能刷题</span></div>'+resumeBtn+'<nav>'+nav.map(([key,i,s])=>button('<span>'+s+'</span>'+(['wrong','focus','master'].includes(key)?'<b data-count="'+key+'"></b>':''),"go('"+key+"')",i,active==key?'active':'')).join('')+'</nav><div class="displayTools">'+displayTools()+'</div><footer><span class="dot"></span>本地存储已连接</footer>'
  updateNavCounts()
+ alignNav()
 }
 function init(){
+ window.addEventListener('resize',alignNav)
  setTimeout(checkAtStartup,1500)
  window.addEventListener('hashchange',()=>{if(route=='practice'){clearTimeout(autoSave);cache()}render()})
  document.addEventListener('click',e=>{const img=e.target.closest('img.original');if(img&&img.src&&!img.closest('.frame'))openZoom(img.src)})
@@ -456,7 +500,7 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.5'))+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.6'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>关闭服务后，复制整个 data 文件夹即可备份原始资料、题库和学习记录。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已评分作答次数计算，部分得分计为未完全正确。'))
  updatePanel('state')

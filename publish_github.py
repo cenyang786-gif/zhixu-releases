@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后退出并重启即可。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n支持拖入整个文件夹或选择文件夹，含子目录，可在导入前移除单个文件。优化侧栏排版，错题数等多位数字保持单行。收藏、掌握、不会三个按钮新增点击动画和选中配色，标记时保留当前输入和画图。支持系统减少动态效果设置。'
+    notes+='\n\n新增左侧及顶部横向导航切换、白天与黑夜模式。导航栏有快捷开关，也可在设置的「外观与导航」中选择。自动保存显示偏好，优化窄窗口的标题和数字排版。练习前可查看可练题数，智能复习没有到期题时可一键练当前范围。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes

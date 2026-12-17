@@ -6,6 +6,7 @@ dist/
 *.log
 __pycache__/
 tests/db/
+tests/tmp*/
 tests/fixtures/
 tests/*.png
 *.pyc

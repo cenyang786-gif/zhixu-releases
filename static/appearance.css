@@ -1,0 +1,127 @@
+/* The same navigation controls are used on the side and at the top. */
+.logo{padding:23px 5px 24px;white-space:nowrap;overflow-wrap:normal;gap:8px;flex:none;line-height:1.3;font-size:22px}
+.logo img{width:34px;flex:none}
+.logo span{padding-left:8px;font-size:12px;letter-spacing:0}
+.displayTools{display:flex;gap:5px;flex:none;margin-top:12px}
+.displayTools button{flex:1;gap:5px;font-size:12px;padding:9px 3px;white-space:nowrap;color:var(--muted);border-color:var(--line)}
+.displayTools button:hover{color:var(--blue)}
+.displayTools button:focus-visible,.displayRow button:focus-visible{outline:2px solid var(--blue)}
+.displayRow{display:flex;align-items:center;flex-wrap:wrap;gap:10px 24px;margin-top:14px}
+.displayRow>b{font-size:14px;font-weight:500}
+.displayRow>div{display:flex;padding:4px;background:var(--soft);border-radius:11px;gap:3px}
+.displayRow button{border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);padding:8px 16px;font-size:14px}
+.displayRow button:hover{color:var(--blue)}
+.displayRow [aria-pressed=true]{border-color:var(--line);color:var(--blue);background:var(--surface);font-weight:600;box-shadow:0 1px 4px #0a173d10}
+aside{overflow-x:hidden;scrollbar-width:thin}
+aside nav{flex-shrink:0;flex-basis:auto}
+aside footer{white-space:nowrap;margin-top:12px;padding:14px 10px 20px}
+@media(max-height:790px){
+ .logo{padding-block:16px 20px}
+ aside nav{gap:3px}
+ aside nav button{padding-block:8px}
+ aside footer{padding-block:10px 14px}
+ .resumeSide{margin-top:0}
+}
+@media(max-width:1160px){
+ .logo{gap:6px;padding-inline:2px;font-size:20px}
+ .logo img{width:31px}
+ .logo span{padding-left:6px}
+}
+@media(max-width:560px){
+ .displayRow>div{width:100%}
+ .displayRow button{flex:1;padding:8px 4px;gap:4px;font-size:13px}
+}
+
+html[data-nav=top]{--rail-height:68px;scroll-padding-top:calc(var(--rail-height) + 14px)}
+[data-nav=top] #sidebar{position:sticky;inset:0 0 auto;transform:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:18px;height:var(--rail-height);width:100%;padding:0 22px;border:0;border-bottom:1px solid var(--line);overflow:visible}
+[data-nav=top] .logo{padding:0;font-size:20px;gap:8px}
+[data-nav=top] .logo img{width:31px}
+[data-nav=top] :is(.resumeSide,.mobile,aside footer,.logo span){display:none}
+[data-nav=top] main{margin-inline:auto;max-width:1550px}
+[data-nav=top] .navigator{top:calc(var(--rail-height) + 16px)}
+[data-nav=top] .displayTools{margin:0;gap:8px}
+[data-nav=top] .displayTools button{padding:9px}
+[data-nav=top] .displayTools span{display:none}
+[data-nav=top] nav{position:relative;flex-direction:row;gap:3px;align-items:center;justify-content:safe center;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:#91a3c166 transparent;overscroll-behavior-inline:contain}
+[data-nav=top] nav button{display:inline-flex;flex:none;padding:10px 11px;font-size:14px;gap:6px;line-height:22px;margin:0}
+[data-nav=top] nav svg{width:17px;height:17px}
+[data-nav=top] nav b{min-width:19px;padding:0 5px;font-size:11px;line-height:18px}
+[data-nav=top] nav::-webkit-scrollbar{height:4px}
+[data-nav=top] nav::-webkit-scrollbar-thumb{background:#91a3c166;border-radius:6px}
+@media(max-width:1450px){
+ [data-nav=top] #sidebar{padding-inline:15px;gap:12px}
+ [data-nav=top] nav button{padding-inline:8px;gap:5px}
+}
+@media(min-width:1151px) and (max-width:1320px){
+ [data-nav=top] nav button:not(.active) svg{display:none}
+}
+@media(max-width:1150px){
+ html[data-nav=top]{--rail-height:108px}
+ [data-nav=top] #sidebar{grid-template-columns:1fr auto;grid-template-rows:54px 48px;gap:0;padding-inline:16px}
+ [data-nav=top] nav{grid-column:1/-1;grid-row:2}
+ [data-nav=top] nav button{padding:8px;gap:6px}
+ [data-nav=top] .displayTools button{padding:7px 10px}
+ [data-nav=top] :is(.displayTools span,.logo span){display:inline}
+}
+@media(max-width:720px){
+ [data-nav=top] #sidebar{padding-inline:12px}
+ [data-nav=top] .displayTools button{padding:7px 8px}
+ [data-nav=top] nav button{font-size:13px}
+}
+@media(max-width:440px){
+ [data-nav=top] .displayTools span{display:none}
+}
+
+/* Dark surfaces retain the original colors of documents and the drawing canvas. */
+html[data-theme=dark]{
+ color-scheme:dark;
+ --ink:#e6ecf6;--muted:#a4b4cb;--blue:#8eb6ff;--green:#64e2b8;--red:#ff928d;
+ --soft:#101723;--surface:#192333;--line:#303e54;--field:#121c2b;
+ --hover:#223552;--chosen:#233c64;--edge:#466489;--sub:#c1cde0
+}
+[data-theme=dark] a{color:var(--blue)}
+[data-theme=dark] :is(button,.btn,input,select,textarea){border-color:#3a4c65}
+[data-theme=dark] :is(input,select,textarea){background:var(--field)}
+[data-theme=dark] :is(input,select,textarea):focus{border-color:var(--blue);box-shadow:0 0 0 3px #458aff33}
+[data-theme=dark] input::placeholder,[data-theme=dark] textarea::placeholder{color:#93a4bf}
+[data-theme=dark] :is(nav button,.logo span,.metrics .row,label,.connectGrid p,.connectGrid label,.empty,.displayTools button,.displayRow button){color:var(--sub)}
+[data-theme=dark] .logo span{border-color:var(--edge)}
+[data-theme=dark] :is(button,.btn):hover,[data-theme=dark] :is(.typeRow.clickable:hover,.connectionCard:hover,.connectionCard:focus-within,.runEntry:has(:checked)){color:var(--blue);background:var(--hover);border-color:var(--edge)}
+[data-theme=dark] :is(nav .active,.displayRow [aria-pressed=true],.selected,.numbers .filled,.aiQuick,.courseCard.chosen,.subjectEdit,#services .selected,.typePill.selected,.option:has(:checked),.resumeSide,.resumeBar,.drop.over){color:var(--blue);background:var(--chosen);border-color:var(--edge)}
+[data-theme=dark] :is(nav b,.tag,.typePill:not(.selected),.orderTools button,.bar){color:var(--sub);background:#26354a;border-color:#364960}
+[data-theme=dark] nav button:not(.active):not(:hover){background:transparent}
+[data-theme=dark] :is(nav .active b,nav button:hover b){background:#365988;color:#e0efff}
+[data-theme=dark] :is(.primary,.primary:disabled){color:#fff;background:#3368dc;border-color:#4a80eb}
+[data-theme=dark] .primary:hover{background:#2457c5;color:white}
+[data-theme=dark] :is(.resumeBar b,.resumeBar small,.resumeSide small,#subjectSetup label){color:#c3d9ff}
+[data-theme=dark] .liveDot{animation:none;box-shadow:0 0 0 4px #669aff30}
+[data-theme=dark] :is(dialog,.zoomBar){background:var(--surface);color:var(--ink)}
+[data-theme=dark] dialog::backdrop{background:#050a14aa}
+[data-theme=dark] #zoomModal{background:transparent}
+[data-theme=dark] #toast{background:#dce8fc;color:#12223b}
+[data-theme=dark] #updateNotice{box-shadow:0 12px 42px #03081177;border-color:var(--edge)}
+[data-theme=dark] #hero{background-color:#1b2d4b;background-image:url(hero.svg),linear-gradient(105deg,#1c304d,#223d63);border-color:#345687}
+[data-theme=dark] #hero p{color:var(--sub)}
+[data-theme=dark] .chart{background:repeating-linear-gradient(0deg,transparent 0,transparent 39px,var(--line) 40px)}
+[data-theme=dark] #runSubject,[data-theme=dark] :is(.badge,.blue,.feedback,.drop,.drop button){color:#a3c6ff;background:#203756;border-color:var(--edge)}
+[data-theme=dark] :is(.green,.good,.feedback.good,.kpSource){background:#143d37;color:#7ae1bd;border-color:#285449}
+[data-theme=dark] :is(.kpSource h3,.kpSource .kpTitle){color:#7ae1bd}
+[data-theme=dark] :is(.orange,.notice,.warn,.reviewStatus,.numbers .marked){background:#46331e;color:#ffc275}
+[data-theme=dark] #scanNote{color:#ffc275}
+[data-theme=dark] .violet{background:#342e56;color:#ccb5ff}
+[data-theme=dark] :is(.red,.bad,.feedback.bad,#modalMsg,.removeUpload:hover){color:#ffaba9;background:#482c36}
+[data-theme=dark] .deleteConfirm{background:#bd3742;color:white}
+[data-theme=dark] :is(pre,.feedback pre,.kpSource pre){color:var(--ink);background:var(--field)}
+[data-theme=dark] .markActions button{color:var(--sub)}
+[data-theme=dark] .markActions [data-mark=fav]{--accent:#ffd16d;--tint:#43341d;--edge:#896325}
+[data-theme=dark] .markActions [data-mark=master]{--accent:#72e3b7;--tint:#123c35;--edge:#297c62}
+[data-theme=dark] .markActions [data-mark=focus]{--accent:#ffa294;--tint:#462a32;--edge:#92505a}
+[data-theme=dark] .markActions button:is(:hover,[aria-pressed=true]){color:var(--accent);background:var(--tint);border-color:var(--edge)}
+
+
+.rangeFooter{display:flex;gap:10px;align-items:center;justify-content:space-between;position:sticky;bottom:-1px;padding:14px 0 4px;background:var(--surface);border-top:1px solid var(--line)}
+#rangeInfo{flex:1;min-width:0;font-size:14px}
+#rangeInfo b{color:var(--blue)}
+#rangeInfo small{margin-top:4px;line-height:1.55;font-size:12px}
+#startAction button{white-space:nowrap}
+@media(max-width:500px){.rangeFooter{align-items:stretch;flex-direction:column}#startAction button{width:100%}}

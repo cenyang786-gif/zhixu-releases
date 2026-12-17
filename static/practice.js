@@ -3,27 +3,75 @@ let current,saving=Promise.resolve(),busy=false,autoSave
 function setup(id=0,mode=modes[0],subject=filter.subject){
  if(!S.banks.length)return upload()
  if(!id&&subject)id=pool().find(q=>q.subject===subject)?.b
- pop('开始练习',field('选择题库',names('bank',S.banks,id,'','setupSubjects()'))+'<div id="subjectSetup"></div>'+field('练习模式',sel('mode',modes,mode,'','rangeFields()'))+'<div id="ranges"></div><div class="actions">'+primary('开始','startRun()','play')+'</div>')
+ pop('开始练习',field('选择题库',names('bank',S.banks,id,'','setupSubjects()'))+'<div id="subjectSetup"></div>'+field('练习模式',sel('mode',modes,mode,'','rangeFields(true)'))+'<div id="ranges"></div><div class="rangeFooter"><div id="rangeInfo" aria-live="polite"></div><div id="startAction"></div></div>')
  setupSubjects(subject)
 }
-function rangeFields(){
+function rangeFields(keep=false){
+ const old=(id,value)=>keep&&$('#'+id)?$('#'+id).value:value
+ const random=keep?$('#random')?.checked:undefined
  const b=Number($('#bank').value),subject=$('#runSubject').value,qs=scopedQuestions(pool(b),subject),mode=$('#mode').value,exam=mode=='模拟考试'
  if(!subject){
+  $('#rangeInfo').textContent=''
+  $('#startAction').textContent=''
+  previewId++
   $('#ranges').innerHTML=tiny(qs.length?'选择学科后可设置本轮题目范围。':'题库暂无题目')
   return
  }
  $('#ranges').innerHTML=(mode.includes('全量')?'<p>本轮将包含「'+esc(subject==='*'?'全部学科':subject)+'」全部 '+qs.length+' 道题，新导入的题目在下一轮加入。</p>':
- field('题型',sel('ty',unique(qs,'type'),filter.type,'全部题型'))+field('章节',sel('ch',unique(qs,'chapter'),filter.chapter,'全部章节'))+field('知识点',sel('tp',unique(qs,'topic'),filter.topic,'全部知识点'))+
+ field('题型',sel('ty',unique(qs,'type'),old('ty',filter.type),'全部题型','previewRun()'))+field('章节',sel('ch',unique(qs,'chapter'),old('ch',filter.chapter),'全部章节','previewRun()'))+field('知识点',sel('tp',unique(qs,'topic'),old('tp',filter.topic),'全部知识点','previewRun()'))+
  (exam?'<div class="row">'+field('题量（留空为全部）',inp('amount','','number'))+field('时长（分钟）',inp('minutes',60,'number'))+'</div>':'')+
- '<label class="row"><input type="checkbox" id="random" '+(exam?'checked':'')+'>随机排序</label>')+
- (mode=='智能复习'?tiny('包括到期的已做题和重点题。错题立即到期，连续答对后逐步延长复习间隔。'):'')+
+ '<label class="row"><input type="checkbox" id="random" '+((random??exam)?'checked':'')+'>随机排序</label>')+
  (S.files.some(f=>f.b==b&&!f.checked&&(subject=='*'||f.subject==subject||qs.some(q=>q.file===f.id)))?'<p class="warn">当前题库还有未核对的资料。请先核对原文，以免漏题或题干中含有答案。</p>':'')
+ previewRun()
 }
-async function startRun(){
+let previewId=0
+function runOptions(){
  const val=k=>$('#'+k)?.value
- if(!val('runSubject'))return say('请先选择学科')
- const r=await api('new',{b:Number(val('bank')),subject:val('runSubject'),mode:val('mode'),type:val('ty'),chapter:val('ch'),topic:val('tp'),random:$('#random')?.checked,count:val('amount'),minutes:val('minutes')})
- go('practice/'+r.r)
+ return {b:Number(val('bank')),subject:val('runSubject'),mode:val('mode'),type:val('ty'),chapter:val('ch'),topic:val('tp'),random:$('#random')?.checked,count:val('amount'),minutes:val('minutes')}
+}
+function clearPracticeFilters(){
+ for(const id of ['ty','ch','tp'])if($('#'+id))$('#'+id).value=''
+ previewRun()
+}
+async function previewRun(){
+ const seq=++previewId,options=runOptions(),info=$('#rangeInfo'),action=$('#startAction')
+ $('#modalMsg')?.remove()
+ info.textContent='正在统计题目…'
+ action.replaceChildren()
+ try{
+  const {total,available,attempted}=await api('range-preview',options)
+  if(!info.isConnected||seq!==previewId)return
+  const smart=options.mode==='智能复习'
+  info.innerHTML='<b>'+(smart&&total?'共 '+total+' 题 · 待复习 '+available+' 题':'可练 '+available+' / '+total+' 题')+'</b>'
+  if(available){
+   if(smart)info.innerHTML+=tiny('只练标记不会的题和已到复习时间的题。')
+   action.innerHTML=primary('开始','startRun()','play')
+  }else if(total){
+   const why=smart?(attempted?'暂时没有到期或标记不会的题。':'这些题都还没做过，也未标记不会。'):'当前范围暂无符合「'+esc(options.mode)+'」条件的题目。'
+   info.innerHTML+=tiny(why+'可改用按条件练习。')
+   const title=options.chapter||options.topic?'练当前范围':'练全部'+esc(options.type||'题目')
+   action.innerHTML=primary(title+' · '+total+' 题','startRun(true)','play')
+  }else{
+   info.innerHTML+=tiny('当前题型、章节和知识点没有交集，请调整筛选。')
+   action.innerHTML=button('清除筛选','clearPracticeFilters()','rotate-ccw')
+  }
+  paint()
+ }catch(e){
+  if(!info.isConnected||seq!==previewId)return
+  info.textContent=e.message
+  action.innerHTML=button('重新统计','previewRun()')
+ }
+}
+async function startRun(all=false){
+ const options=runOptions()
+ if(!options.subject)return say('请先选择学科')
+ if(all)options.mode='按条件练习'
+ const btn=$('#startAction button')
+ btn.disabled=true
+ try{
+  const r=await api('new',options)
+  go('practice/'+r.r)
+ }finally{btn.disabled=false}
 }
 async function practice(r){
  const n=targetN;targetN=undefined

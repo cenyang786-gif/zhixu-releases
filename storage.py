@@ -32,6 +32,7 @@ def init():
     with db() as c:
         c.executescript("""
         pragma journal_mode=WAL;
+        create table if not exists appearance(id integer primary key check(id=1),theme text not null,nav text not null);
         create table if not exists banks(id integer primary key autoincrement,name text,time int);
         create table if not exists files(id integer primary key autoincrement,b int references banks on delete cascade,name text,path text,state text,report text default '{}',checked int default 0);
         create table if not exists pages(f int references files on delete cascade,p int,txt text,mode text,primary key(f,p));
