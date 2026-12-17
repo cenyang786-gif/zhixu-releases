@@ -189,10 +189,10 @@ function draw(data){
  const group=collectionFor(run),ended=run.done&&done<total
  main.innerHTML=head(group?group.title+'练习':esc(runTitle(run)),(!live&&!group?button('切换模式',"setup("+run.b+",'"+esc(run.mode)+"','"+esc(run.subject||'')+"')",'sliders-horizontal'):'')+(!exam&&!run.done?button('结束做题',"move('end-practice')",'check'):'')+button(group?'返回'+group.title:'返回题库','leave()','arrow-left'),tiny((group?esc(bank(file(q.file).b)?.name):esc(run.mode))+' · '+(ended?'本轮已结束':run.done?'本轮已完成':done+' / '+total+' 题')))+
  (run.done?(exam?examReport(nav):practiceReport(nav)):'')+typeSwitchBar(run,live)+
- '<div class="study"><section id="work"><div class="row between wrap"><div class="row wrap">'+tag(q.subject,'violet')+tag(q.type,'blue')+(q.generated?tag('知识点出题','green'):'')+tiny('第 '+(n+1)+' / '+total+' 题　'+esc(q.chapter)+(q.topic?' · 来源知识点：'+esc(q.topic):''))+'</div><div class="row wrap">'+
- (live?button(marked?'取消标记':'待检查',"move('mark')",'flag',marked?'selected':''):button(q.fav?'已收藏':'收藏',"toggleFlag('fav')",'star',q.fav?'selected':'')+button(q.master?'取消掌握':'标记已掌握',"toggleFlag('master')",'circle-check-big',q.master?'selected':'')+button(q.focus?'已标记不会':'标记不会',"toggleFlag('focus')",'flag',q.focus?'selected':''))+'</div></div>'+
+ '<div class="study"><section id="work"><div class="row between wrap"><div class="row wrap">'+tag(q.subject,'violet')+tag(q.type,'blue')+(q.generated?tag('知识点出题','green'):'')+tiny('第 '+(n+1)+' / '+total+' 题　'+esc(q.chapter)+(q.topic?' · 来源知识点：'+esc(q.topic):''))+'</div>'+
+ (live?button(marked?'取消标记':'待检查',"move('mark')",'flag',marked?'selected':''):markButtons(q))+'</div>'+
  '<div class="stem">'+esc(q.options.length&&S.types.indexOf(q.type)<2?q.body.split(q.options[0][1])[0]:q.body)+'</div>'+
- (!live&&(q.streak||q.master)?'<div class="row wrap masteryState">'+(q.master?tag('已掌握','green'):tag('已连对 '+q.streak+' / 3 次','blue'))+tiny(q.master?'回答错误或部分正确时会移出已掌握。':'连续答对 3 次自动掌握。')+'</div>':'')+
+ (!live?'<div id="masteryStatus">'+masteryStatus(q)+'</div>':'')+
  (q.image?'<img class="original" src="'+q.image+'">':'')+
  '<fieldset '+(result||run.done?'disabled':'')+' id="answers">'+inputArea(q,value,!!result||!!run.done)+'</fieldset>'+
  '<div class="row between wrap space">'+(live?tiny('考试中 · 作答自动保存'):'<div class="row wrap">'+link('查看原文','viewStem()','file-search')+link('修改答案','openAnswerEditor()','pencil')+reviewStatus(q)+'</div>')+
@@ -230,17 +230,41 @@ function changed(){
   $('.navigator .bar i').style.width=done/current.nav.length*100+'%'
  }
 }
-async function toggleFlag(k){
- if(busy||!current)return
- const q=current.q
- await api('flag',{id:q.id,k})
- await move('read')
- if(current?.q.id===q.id){
-  question(q.id)[k]=current.q[k]
-  sidebar();paint()
-  if(k==='master')say(current.q.master?'已加入「已掌握」':'已取消掌握，重新累计连对次数')
-  if(k==='focus')say(current.q.focus?'已加入「不会的题」':'已取消标记')
- }
+const markTypes={
+ fav:['star','收藏','已收藏'],
+ master:['circle-check-big','标记已掌握','取消掌握'],
+ focus:['flag','标记不会','已标记不会']
+}
+function markButtons(q){
+ return '<div class="markActions" role="group" aria-label="题目标记">'+Object.entries(markTypes).map(([key,[symbol,off,on]])=>
+  '<button type="button" data-mark="'+key+'" aria-pressed="'+!!q[key]+'" onclick="toggleFlag(this)">'+icon(symbol)+'<span>'+(q[key]?on:off)+'</span></button>'
+ ).join('')+'</div>'
+}
+function masteryStatus(q){
+ if(!q.streak&&!q.master)return ''
+ return '<div class="row wrap masteryState">'+(q.master?tag('已掌握','green'):tag('已连对 '+q.streak+' / 3 次','blue'))+tiny(q.master?'回答错误或部分正确时会移出已掌握。':'连续答对 3 次自动掌握。')+'</div>'
+}
+async function toggleFlag(btn){
+ if(busy||!current||btn.hasAttribute('aria-busy'))return
+ const q=current.q,k=btn.dataset.mark
+ btn.setAttribute('aria-busy','true')
+ try{
+  const saved=await api('flag',{id:q.id,k})
+  if(!btn.isConnected||current?.q!==q)return
+  if(saved[k]==null)return move('read')
+  q[k]=saved[k]
+  if(k==='master'){
+   q.streak=saved.streak
+   $('#masteryStatus').innerHTML=masteryStatus(q)
+  }
+  Object.assign(question(q.id),saved)
+  btn.dataset.feedback=q[k]?'on':'off'
+  btn.setAttribute('aria-pressed',String(!!q[k]))
+  btn.querySelector('span').textContent=markTypes[k][q[k]?2:1]
+  updateNavCounts()
+  if(k==='master')say(q.master?'已加入「已掌握」':'已取消掌握，重新累计连对次数')
+  if(k==='focus')say(q.focus?'已加入「不会的题」':'已取消标记')
+ }finally{btn.removeAttribute('aria-busy')}
 }
 async function resetCurrentRun(){
  if(!current||busy)return
@@ -355,6 +379,7 @@ window.addEventListener('keydown',e=>{
   return
  }
  if(e.ctrlKey)return
+ if(el?.matches('[data-mark]')&&(e.key==='Enter'||e.key===' '))return
  if(e.key=='ArrowLeft'&&n>0){e.preventDefault();return move('read',n-1)}
  if(e.key=='ArrowRight'&&n<total-1){e.preventDefault();return move('read',n+1)}
  if(e.key=='ArrowUp'||e.key=='ArrowDown'){

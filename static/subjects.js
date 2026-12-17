@@ -69,22 +69,33 @@ async function saveSubject(f,q,reset){
  await render(true)
  say('已调整为「'+reply.subject+'」')
 }
-async function previewSubjects(){
- const input=$('#uploads'),files=[...input.files],area=$('#chosen')
+async function previewSubjects(rows,remove){
+ const files=rows.map(row=>row.file),area=$('#chosen')
  if(!files.length){area.innerHTML='';return}
  const old=$('#newName')
  if(!old.value||old.value===old.dataset.auto){
-  old.value=files.length>1?'综合复习 · '+new Date().toLocaleDateString('zh-CN'):files[0].name.replace(/\.[^.]+$/,'')
+  const folder=rows[0].path.split('/')[0]
+  const sameFolder=rows.every(row=>row.path.startsWith(folder+'/'))
+  old.value=sameFolder?folder:files.length>1?'综合复习 · '+new Date().toLocaleDateString('zh-CN'):files[0].name.replace(/\.[^.]+$/,'')
   old.dataset.auto=old.value
  }
  area.innerHTML='<div class="row between"><b>按文件分学科</b>'+tiny(files.length+' 份资料')+'</div>'+tiny('可直接修改学科。留空时会在导入后参考标题和正文。')+
  '<div class="fileCourses">'+files.map((f,i)=>{
   const dup=S.files.find(x=>x.name===f.name)
-  return '<label class="courseFile"><span>'+icon('file-text',16)+esc(f.name)+(dup?' '+tag('重复提交 · 已在「'+(bank(dup.b)?.name||'题库')+'」','orange'):'')+'</span><input aria-label="第 '+(i+1)+' 份文件的学科" class="courseInput" list="courseList" maxlength="48" placeholder="自动识别"></label>'
+  const path=rows[i].path
+  return '<div class="courseFile"><span title="'+esc(path)+'">'+icon('file-text',16)+'<span>'+esc(f.name)+
+   (path!==f.name?tiny(esc(path.slice(0,path.lastIndexOf('/')))):'')+
+   (dup?' '+tag('同名 · '+(bank(dup.b)?.name||'题库'),'orange'):'')+'</span></span>'+
+   '<input aria-label="第 '+(i+1)+' 份文件的学科" class="courseInput" list="courseList" maxlength="48" placeholder="自动识别">'+
+   '<button class="removeUpload plain" aria-label="移除 '+esc(path)+'" title="从本次导入移除">'+icon('x',16)+'</button></div>'
  }).join('')+'</div>'+courseList()
  paint()
  const fields=$$('.courseInput')
- fields.forEach(el=>el.oninput=()=>el.dataset.changed='1')
+ fields.forEach((el,i)=>{
+  if(rows[i].subject!==undefined){el.value=rows[i].subject;el.dataset.changed='1'}
+  el.oninput=()=>{el.dataset.changed='1';rows[i].subject=el.value}
+ })
+ area.querySelectorAll('.removeUpload').forEach((btn,i)=>btn.onclick=()=>remove(i))
  const r=await api('subject-preview',{b:Number($('#target').value),names:files.map(f=>f.name)})
  fields.forEach((el,i)=>{
   if(!el.isConnected||el.dataset.changed)return

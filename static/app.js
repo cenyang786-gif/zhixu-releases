@@ -67,11 +67,20 @@ function empty(s,ic='inbox',action=''){return '<div class="empty">'+icon(ic,32)+
 function card(title,content,action=''){return '<section><div class="row between title"><h2>'+title+'</h2>'+action+'</div>'+content+'</section>'}
 function tiny(s){return '<small>'+s+'</small>'}
 const nav=[['home','layout-dashboard','首页'],['banks','library-big','我的题库'],['all','list-checks','全部题目'],['wrong','book-x','错题本'],['favorites','star','收藏夹'],['focus','flag','不会的题'],['master','circle-check-big','已掌握'],['history','history','学习记录'],['ai','unplug','连接 AI'],['settings','settings','设置']]
+function updateNavCounts(){
+ for(const badge of side.querySelectorAll('[data-count]')){
+  const key=badge.dataset.count
+  const count=S.questions.reduce((sum,q)=>sum+Number(!!q[key]),0)
+  badge.hidden=!count
+  badge.textContent=count||''
+ }
+}
 function sidebar(){
  const active=['bank','report','practice'].includes(route)?'banks':route
  const r=route!='practice'?activeRun():null
  const resumeBtn=r?'<button class="resumeSide" onclick="go(\'practice/'+r.id+'\')"><span class="liveDot"></span><span class="grow"><b>返回做题</b><small>'+esc((r.subject&&r.subject!='*'?r.subject:'全部学科')+' · '+(r.pos+1)+'/'+r.total)+'</small></span>'+icon('arrow-right',16)+'</button>':''
- side.innerHTML='<div class="logo"><img src="/static/mark.svg" width="38">知序<span>智能刷题</span></div>'+resumeBtn+'<nav>'+nav.map(([key,i,s])=>button(s+(['wrong','focus','master'].includes(key)&&S.questions.some(q=>q[key])?'<b>'+S.questions.filter(q=>q[key]).length+'</b>':''),"go('"+key+"')",i,active==key?'active':'')).join('')+'</nav><footer><span class="dot"></span>本地存储已连接</footer>'
+ side.innerHTML='<div class="logo"><img src="/static/mark.svg" width="38">知序<span>智能刷题</span></div>'+resumeBtn+'<nav>'+nav.map(([key,i,s])=>button('<span>'+s+'</span>'+(['wrong','focus','master'].includes(key)?'<b data-count="'+key+'"></b>':''),"go('"+key+"')",i,active==key?'active':'')).join('')+'</nav><footer><span class="dot"></span>本地存储已连接</footer>'
+ updateNavCounts()
 }
 function init(){
  setTimeout(checkAtStartup,1500)
@@ -125,13 +134,13 @@ function home(){
  const m=stats(S.questions),recent=S.runs.find(r=>!r.done),newUser=!S.questions.length
  const dateStr=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'})
  main.innerHTML=head('学习概览',button(S.remote?'AI · '+esc(S.connection.status):'连接 AI',"go('ai')",'unplug','aiQuick')+button('模拟考试',"setup(0,'模拟考试')",'timer')+primary('导入资料','upload()','upload'),'<small class="date">'+icon('calendar-days',15)+dateStr+'</small>')+
- (newUser?'<section id="hero"><div><h2>从一份学习资料开始</h2><p>上传文档或图片，自动识别题目，建立你的专属题库。</p>'+primary('选择文件','upload()','file-up')+tiny('或拖放文件到这里')+'</div></section>':'')+
+ (newUser?'<section id="hero"><div><h2>从一份学习资料开始</h2><p>上传文档或图片，自动识别题目，建立你的专属题库。</p>'+primary('选择文件','upload()','file-up')+tiny('或拖放文件、文件夹到这里')+'</div></section>':'')+
  metrics([['list-checks','累计做题',m.attempts,'今日完成 '+m.today+' 题','blue',"go('history')"],['chart-no-axes-combined','总体正确率',m.rate,'累计答对 '+m.correct+' 题','green',"go('history')"],['book-x','错题本',m.wrong,'待巩固的题目','orange',"go('wrong')"],['circle-check-big','已掌握',m.master,'连对 3 次自动掌握 · 查看题目','violet',"go('master')"]])+
  fileAlerts()+'<div class="grid">'+card('我的题库',bankList(S.banks.slice(0,4)),link('全部题库 →',"go('banks')"))+
  card('最近学习',S.runs.length?runList((recent?[recent,...S.runs.filter(r=>r!==recent)]:S.runs).slice(0,3)):empty('开始练习后，进度会保存在这里','history'),link('查看记录',"go('history')"))+'</div>'+
  '<div class="grid">'+card('练习趋势',chart(),tiny('近 7 天 · 做题数'))+card('各题型正确率',types(S.questions))+'</div>'
  const hero=$('#hero')
- if(hero)drop(hero,files=>upload(0,files))
+ if(hero)drop(hero,batch=>upload(0,batch))
 }
 function chart(){
  const days=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i-6);return [d.getMonth()+1+'/'+d.getDate(),S.history.filter(h=>new Date(h.at*1000).toDateString()==d.toDateString()).length]})
@@ -193,10 +202,65 @@ async function saveBank(act){
  const b=await api('bank',{act,b:bid,dest,name:$('#bankName').value})
  go(act=='delete'?'banks':'bank/'+b.b)
 }
+const importTypes='.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.png,.jpg,.jpeg'
+const importSuffixes=new Set(importTypes.split(','))
+function makeBatch(){
+ const rows=[]
+ let skipped=0,failed=0
+ function accepts(path){
+  const name=path.split('/').pop()
+  return !path.split('/').some(part=>part.startsWith('.')||part.startsWith('~$'))&&importSuffixes.has(name.slice(name.lastIndexOf('.')).toLowerCase())
+ }
+ function add(file,path=file.webkitRelativePath||file.name){
+  if(accepts(path))rows.push({file,path})
+  else skipped++
+ }
+ async function visit(entry,parent=''){
+  const path=parent+entry.name
+  if(entry.name.startsWith('.')||entry.name.startsWith('~$')){skipped++;return}
+  try{
+   if(entry.isFile){
+    if(!accepts(path)){skipped++;return}
+    add(await new Promise((resolve,reject)=>entry.file(resolve,reject)),path)
+   }else if(entry.isDirectory){
+    const reader=entry.createReader()
+    // Chromium can return only the first 100 entries in a single read.
+    while(true){
+     const page=await new Promise((resolve,reject)=>reader.readEntries(resolve,reject))
+     if(!page.length)break
+     for(const item of page)await visit(item,path+'/')
+    }
+   }
+  }catch{failed++}
+ }
+ return {add,visit,finish(){
+  const notes=[]
+  if(skipped)notes.push('已跳过 '+skipped+' 项不支持的格式或隐藏、临时文件')
+  if(failed)notes.push(failed+' 项无法读取')
+  if(!rows.length)notes.unshift('没有找到可导入的资料，请检查文件格式或点「选择文件夹」重试')
+  return {rows,notice:notes.join('。')}
+ }}
+}
 function drop(el,fn){
  el.ondragover=e=>{e.preventDefault();el.classList.add('over')}
- el.ondragleave=()=>el.classList.remove('over')
- el.ondrop=e=>{e.preventDefault();el.classList.remove('over');fn(e.dataTransfer.files)}
+ el.ondragleave=e=>{if(!el.contains(e.relatedTarget))el.classList.remove('over')}
+ el.ondrop=e=>{
+  e.preventDefault()
+  el.classList.remove('over')
+  // Capture all handles synchronously before the drag data store closes.
+  const items=[...(e.dataTransfer.items||[])].filter(x=>x.kind==='file')
+  const entries=items.map(x=>x.webkitGetAsEntry?.()||x.getAsFile())
+  const roots=entries.length?entries:[...e.dataTransfer.files]
+  if(!roots.length)return
+  fn(async()=>{
+   const batch=makeBatch()
+   for(const item of roots){
+    if(item instanceof File)batch.add(item)
+    else if(item)await batch.visit(item)
+   }
+   return batch.finish()
+  })
+ }
 }
 let importDraft=null
 function importAIInfo(){
@@ -218,21 +282,66 @@ function restoreImport(){
  modal.scrollTop=draft.scroll
  paint()
 }
-function upload(id=0,files){
- if(importDraft)return restoreImport()
- pop('导入学习资料',field('导入到',names('target',S.banks,id,'新建题库','targetName()'))+'<div id="nameBox">'+field('新题库名称',inp('newName'))+'</div><label class="drop">'+icon('cloud-upload',32)+'<b>选择文件或拖放到这里</b>'+tiny('PDF、Word、TXT、PPT、Excel、JPG、PNG · 可多选')+'<input type="file" id="uploads" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.png,.jpg,.jpeg"></label><div id="chosen"></div>'+'<div id="importAI">'+importAIInfo()+'</div>'+'<div class="actions">'+primary('开始导入','sendFiles(this)','upload')+'</div>')
+function upload(id=0,initialBatch){
+ if(importDraft){
+  restoreImport()
+  if(initialBatch)$('#uploads').appendBatch(initialBatch)
+  return
+ }
+ pop('导入学习资料',field('导入到',names('target',S.banks,id,'新建题库','targetName()'))+
+  '<div id="nameBox">'+field('新题库名称',inp('newName'))+'</div>'+
+  '<div class="drop">'+icon('cloud-upload',32)+'<b>拖放文件或文件夹到这里</b>'+
+  '<div class="row">'+button('选择文件',"document.getElementById('uploads').click()",'file-up')+
+  button('选择文件夹',"document.getElementById('folderUploads').click()",'folder-open')+'</div>'+
+  tiny('含子文件夹 · PDF、Word、TXT、PPT、Excel、JPG、PNG')+
+  '<input type="file" id="uploads" multiple hidden accept="'+importTypes+'"><input type="file" id="folderUploads" multiple hidden webkitdirectory></div>'+
+  '<small id="scanNote" role="status"></small><div id="chosen"></div><div id="importAI">'+importAIInfo()+'</div>'+
+  '<div class="actions">'+primary('开始导入','sendFiles(this)','upload')+'</div>')
  targetName()
- const input=$('#uploads')
- input.onchange=previewSubjects
- function change(files){input.files=files;input.onchange()}
- drop($('.drop'),change)
- if(files)change(files)
+ const input=$('#uploads'),folder=$('#folderUploads'),zone=$('.drop'),note=$('#scanNote'),start=$('#modal .actions .primary')
+ const rows=[]
+ function refresh(){
+  const transfer=new DataTransfer()
+  for(const row of rows)transfer.items.add(row.file)
+  input.files=transfer.files
+  previewSubjects(rows,index=>{rows.splice(index,1);refresh()})
+ }
+ async function append(read){
+  if(start.disabled)return
+  start.disabled=true
+  zone.inert=true
+  $('#importAI').inert=true
+  note.textContent='正在读取文件列表…'
+  try{
+   const batch=await read()
+   if(!input.isConnected||!modal.open)return
+   for(const row of batch.rows)rows.push(row)
+   note.textContent=batch.notice
+   refresh()
+  }finally{
+   start.disabled=false
+   zone.inert=false
+   if(input.isConnected)$('#importAI').inert=false
+  }
+ }
+ for(const picker of [input,folder])picker.onchange=()=>{
+  const batch=makeBatch()
+  for(const file of picker.files)batch.add(file)
+  picker.value=''
+  append(()=>batch.finish())
+ }
+ input.appendBatch=append
+ drop(zone,append)
+ if(initialBatch)append(initialBatch)
 }
 function targetName(){$('#nameBox').hidden=!!$('#target').value}
 async function sendFiles(btn){
  const data=new FormData()
  if(!$('#uploads').files.length)return say('请选择资料')
- for(const f of $('#uploads').files)data.append('files',f)
+ const selected=[...$('#uploads').files]
+ if(selected.length>499)return say('每批最多 499 份资料，请分批导入')
+ if(selected.reduce((sum,f)=>sum+f.size,0)>=512*1024*1024)return say('本批资料超过 512 MB，请分批导入')
+ for(const f of selected)data.append('files',f,f.name)
  for(const el of $$('.courseInput'))data.append('subjects',el.dataset.changed?el.value.trim():'')
  data.append('b',$('#target').value)
  data.append('name',$('#newName').value)
@@ -347,7 +456,7 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.4'))+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.5'))+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>关闭服务后，复制整个 data 文件夹即可备份原始资料、题库和学习记录。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已评分作答次数计算，部分得分计为未完全正确。'))
  updatePanel('state')

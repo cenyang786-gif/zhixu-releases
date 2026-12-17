@@ -29,8 +29,10 @@ aside{position:fixed;inset:0 auto 0 0;width:var(--side);background:white;border-
 .logo{font-size:23px;font-weight:800;letter-spacing:1px;padding:32px 8px 36px;gap:10px}
 .logo span{font-size:12px;color:#67758d;letter-spacing:0;font-weight:500;padding-left:9px;border-left:1px solid #d9deea}
 nav{display:flex;flex-direction:column;gap:7px;flex:1}
-nav button{color:#536178;border:0;font-size:15px;justify-content:flex-start;gap:15px;padding:14px 18px;font-weight:500}
-nav svg{width:20px;height:20px}nav b{margin-left:auto;font-size:12px}
+nav button{display:grid;grid-template-columns:20px 1fr auto;align-items:center;text-align:left;white-space:nowrap;overflow-wrap:normal;color:#536178;border:0;font-size:15px;gap:11px;padding:14px 12px;font-weight:500}
+nav svg{width:20px;height:20px}
+nav b{min-width:24px;padding:0 7px;line-height:22px;text-align:center;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:#526580;background:#f0f4fa;border-radius:7px}
+nav .active b,nav button:hover b{background:#dbe7ff;color:#194eca}
 nav .active{color:var(--blue);background:#ebf2ff;font-weight:700}
 nav button:last-child{margin-top:auto}
 footer{padding:20px 12px 26px;font-size:12px;color:var(--muted);margin-top:12px;border-top:1px solid var(--line)}
@@ -91,8 +93,16 @@ label input,label select,label textarea{margin-top:6px}
 dialog{width:min(510px,94vw);max-height:92dvh;border:0;border-radius:18px;color:inherit;padding:26px 28px;box-shadow:0 25px 80px #10234525}
 dialog::backdrop{background:#101e385c;backdrop-filter:blur(3px)}
 .wide{width:min(1100px,96vw)}
-.drop{position:relative;border:1.5px dashed #acc6ff;display:flex;flex-direction:column;align-items:center;gap:10px;padding:28px 10px;text-align:center;border-radius:12px;background:#f5f9ff;color:var(--blue)}
-.drop input{position:absolute;inset:0;opacity:0;cursor:pointer;height:100%;margin:0}
+.drop{position:relative;border:1.5px dashed #acc6ff;display:flex;flex-direction:column;align-items:center;gap:10px;padding:20px 10px;margin:14px 0;text-align:center;border-radius:12px;background:#f5f9ff;color:var(--blue)}
+.drop .row{gap:8px;flex-wrap:wrap;justify-content:center}
+.drop button{padding:8px 12px;border-color:#c4d6fa;color:#2356ca;font-size:13px}
+.drop.over{background:#e9f2ff;border-color:transparent}
+.drop[inert]{opacity:.7}
+.drop input[hidden]{display:none}
+#scanNote:not(:empty){margin:8px 0;color:#895413}
+.removeUpload:hover{color:var(--red);background:#fff1ef}
+.courseFile>span>span{min-width:0}
+.courseFile small{font-size:12px}
 #chosen{padding:5px 0 12px}
 #toast{position:fixed;bottom:32px;left:50%;transform:translate(-50%,10px);padding:12px 22px;color:white;background:#172239;border-radius:10px;z-index:99;opacity:0;pointer-events:none;transition:.2s}
 #toast.show{opacity:1;transform:translate(-50%,0)}
@@ -137,7 +147,7 @@ fieldset{padding:0;border:0;margin:0;min-width:0}
 #work>small{margin-top:20px}
 .mobile{display:none}
 @media(max-width:1160px){
-:root{--side:190px}.logo{padding-left:0;gap:6px}.logo span{padding-left:5px}
+:root{--side:208px}aside{padding-inline:12px}nav button{gap:9px;padding-inline:10px}.logo{padding-left:0;gap:6px}.logo span{padding-left:5px}
 main{padding:24px}.metrics,.grid{gap:14px}section,.metrics section{padding:18px}
 #hero{padding:28px;background-size:40% auto,cover}
 .study{grid-template-columns:minmax(0,1fr) 245px}.study section{padding:18px}
@@ -203,7 +213,7 @@ dialog{padding:20px 15px}
 .subjectEdit{font-size:13px;color:#275dd8;background:#f4f8ff;border:1px solid #d7e5ff;padding:7px 11px;max-width:38%}
 .subjectEdit svg{width:14px;height:14px}
 .fileCourses{max-height:30vh;overflow:auto;margin-top:12px}
-.courseFile{display:flex;gap:12px;align-items:center;margin:0 0 8px}
+.courseFile{display:flex;gap:7px;align-items:center;margin:0 0 8px}
 .courseFile>span{display:flex;align-items:center;gap:5px;min-width:0;flex:1;font-size:13px;overflow-wrap:anywhere}
 .courseFile input{width:43%;margin:0;padding:8px 9px;font-size:13px}
 #subjectSetup label{color:#235bdb;font-weight:600}
@@ -270,7 +280,7 @@ dialog{padding:20px 15px}
 .connectionCard{cursor:pointer;transition:border-color .15s,background .15s}
 .connectionCard:hover,.connectionCard:focus-within{background:#f8fbff;border-color:#adcbff}
 .masteryState{margin:0 0 14px}
-@media(min-width:901px) and (max-height:830px){nav{gap:3px}nav button{padding:9px 14px}}
+@media(min-width:901px) and (max-height:830px){nav{gap:3px}nav button{padding-block:9px}}
 
 .hasUpdate nav button:last-child::after,.hasUpdate header .mobile::after{content:"";width:9px;height:9px;border-radius:50%;background:#e43c49;box-shadow:0 0 0 3px #ffe8ea;margin-left:auto}
 .hasUpdate header .mobile{position:relative}
@@ -281,3 +291,28 @@ dialog{padding:20px 15px}
 .noticeActions{justify-content:flex-end;margin-top:16px;gap:16px}
 body:has(dialog[open]) #updateNotice,.menu #updateNotice{display:none}
 @media(max-width:720px){#updateNotice{right:16px;bottom:16px;padding:16px}}
+
+.markActions{display:grid;grid-template-columns:94fr 122fr 122fr;gap:8px;width:min(100%,354px);container-type:inline-size}
+.markActions button{min-width:0;white-space:nowrap;gap:7px;padding:10px 0;color:#41516a;transition:color .16s,background .16s,border-color .16s,transform .14s}
+.markActions [data-mark=fav]{--accent:#945300;--tint:#fff7e3;--edge:#f2d693;--motion:starPop}
+.markActions [data-mark=master]{--accent:#087555;--tint:#eaf9f2;--edge:#9edcc6;--motion:checkPop}
+.markActions [data-mark=focus]{--accent:#be4136;--tint:#fff1ef;--edge:#f3b9b0;--motion:flagWave}
+.markActions button:hover,.markActions [aria-pressed=true]{color:var(--accent);border-color:var(--edge)}
+.markActions [aria-pressed=true]{background:var(--tint);font-weight:600}
+.markActions [data-mark=fav][aria-pressed=true] svg{fill:#ffbf38;stroke:#b97500}
+.markActions [data-mark=focus][aria-pressed=true] svg{fill:#ffaaa0}
+.markActions [data-mark=master] svg{transform-origin:center}
+.markActions [data-mark=focus] svg{transform-origin:18% 90%}
+@container (max-width:315px){
+ .markActions button{font-size:12px;gap:4px;flex-direction:column;padding:7px 0}
+}
+@media(prefers-reduced-motion:no-preference){
+ .markActions button:active{transform:scale(.95)}
+ .markActions [data-feedback=on] svg{animation:var(--motion) .42s cubic-bezier(.22,.75,.26,1)}
+ .markActions [data-feedback=off] svg{animation:unmark .28s ease-out}
+}
+@media(prefers-reduced-motion:reduce){.markActions button{transition:none}}
+@keyframes starPop{0%{transform:scale(.68) rotate(-24deg)}45%{transform:scale(1.34) rotate(14deg)}75%{transform:scale(.95) rotate(-5deg)}100%{transform:none}}
+@keyframes checkPop{0%{transform:scale(.65)}45%{transform:scale(1.24)}75%{transform:scale(.94)}100%{transform:none}}
+@keyframes flagWave{0%{transform:rotate(0)}28%{transform:rotate(-17deg)}55%{transform:rotate(13deg)}78%{transform:rotate(-6deg)}100%{transform:none}}
+@keyframes unmark{0%{transform:scale(1)}40%{transform:scale(.75)}100%{transform:scale(1)}}

@@ -562,7 +562,8 @@ def api(op):
                 c.execute('update questions set streak=case when master=1 then 0 else streak end, master=1-master where id=?',(d['id'],))
             else:
                 c.execute('update questions set '+k+'=1-'+k+' where id=?',(d['id'],))
-            return {}
+            row=get(c,'questions',d['id'])
+            return {k:row[k],'streak':row['streak']}
         if op=='new':return newrun(c,d)
         if op=='retry':
             check(get(c,'files',d['f'])['state']=='解析失败')
