@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后退出并重启即可。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n- 新增「背题模式」。从首页或题库选择学科，打开题目直接看上传资料中的标准答案、解析和出处。\n- 可按题型、章节、知识点筛选。支持随机背题、收藏、标记和按进度继续。浏览不计入答题次数和正确率。\n- 仅收录原文答案已确认的题目。待核对、无原文答案、自定义答案和知识点生成题会跳过。'
+    notes+='\n\n- 在背题页点击「修改答案」，可编辑标准答案、解析和图片。保存后立即更新答案和选择题高亮。\n- 修改过的题目保留在背题范围内，显示「已修改」。点击文件名仍可核对原文。\n- 练习也会使用更新后的答案。修改文字答案可能重新计算已提交客观题的分数，背题浏览本身不计分。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes

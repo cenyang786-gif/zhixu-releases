@@ -159,7 +159,7 @@ function feedback(ref,result){
  kpBlock+
  (src?link(esc(file(src.file).name)+' · 第 '+src.page+' 页 · '+esc(src.method),'viewAnswerSource()','file-search'):'')+'</div>'
 }
-function viewAnswerSource(){const a=current.ref.source;source(a.file,a.page,current.ref.knowledge_source||a.answer)}
+function viewAnswerSource(){const a=current.ref.source;source(a.file,a.page,current.ref.knowledge_source||a.original_answer||a.answer)}
 function viewStem(){
  const q=current.q
  if(!current.ref)return pop('题目原文','<pre>'+esc(q.body)+'</pre>'+(q.image?'<img class="original" src="'+q.image+'">':'')+tiny(q.generated?'本题由原文知识点自动出题，来源知识点为「'+(q.topic||q.chapter||'当前页')+'」。主动查看答案或提交后可查看完整知识点原文。':'整页可能包含答案。主动查看答案或提交后可打开原件。'))
@@ -251,11 +251,13 @@ function drawMemory({run,q,nav,ref}){
  const choices=S.types.indexOf(q.type)<2&&q.options.length
  const stem=choices?q.body.split(q.options[0][1])[0]:q.body
  const src=ref?.source
- const answer=ref?'<div class="memoryAnswer"><div class="row between"><h3>'+icon('book-open',18)+'原文标准答案</h3>'+
-  '<button id="memoryToggle" class="link" aria-controls="memoryAnswer" aria-expanded="true" onclick="toggleMemoryAnswer()">收起答案</button></div>'+
+ const edited=src?.method==='自定义修改'
+ const answer=ref?'<div class="memoryAnswer"><div class="row between wrap"><h3>'+icon('book-open',18)+(edited?'标准答案'+tag('已修改','blue'):'原文标准答案')+'</h3>'+
+  '<div class="row wrap">'+link('修改答案','openAnswerEditor()','pencil')+
+  '<button id="memoryToggle" class="link" aria-controls="memoryAnswer" aria-expanded="true" onclick="toggleMemoryAnswer()">收起答案</button></div></div>'+
   '<div id="memoryAnswer">'+(ref.answer?'<pre>'+esc(ref.answer)+'</pre>':'')+
-  (ref.image?'<img class="original" alt="原文答案截图" src="'+ref.image+'">':'')+
-  (ref.analysis?'<h3>原文解析</h3><pre>'+esc(ref.analysis)+'</pre>':'')+
+  (ref.image?'<img class="original" alt="答案图片" src="'+ref.image+'">':'')+
+  (ref.analysis?'<h3>'+(edited?'解析 / 补充说明':'原文解析')+'</h3><pre>'+esc(ref.analysis)+'</pre>':'')+
   link(esc(file(src.file)?.name)+' · 第 '+src.page+' 页','viewAnswerSource()','file-search')+'</div></div>':
   '<p class="warn">原文答案已变更或待确认。'+link('核对原文','edit('+q.id+')','file-search')+'</p>'
  const next=n+1<total?n+1:nav.findIndex(i=>!i.seen)
@@ -385,11 +387,14 @@ async function leave(){
 }
 let ansEditState={aimage:null,aimage_data:null,clear_crop:false,preview:''}
 async function openAnswerEditor(){
- if(!current)return
- const q=await api('detail',{id:current.q.id})
+ if(!current||busy)return
+ const item=current
+ const q=await api('detail',{id:item.q.id})
+ if(current!==item||route!=='practice'||busy)return
  const src=q.source||{}
  ansEditState={aimage:src.image||null,aimage_data:null,clear_crop:false,preview:src.image?'/answer-image/'+src.image:(current.ref?.image||'')}
  pop('自定义修改答案','<p class="excerpt">'+esc(q.body||'图形题')+'</p>'+
+  (item.run.mode===memoryMode?tiny('保存后，背题和练习将使用新答案。已提交的客观题可能重新计分，上传的原文件保持不变。'):'')+
   (q.status=='答案待确认'?[...new Set((q.candidates||[]).map(a=>a.answer).filter(Boolean))].map(a=>'<label class="row"><input type="radio" name="suggestedAnswer" value="'+esc(a)+'" onchange="document.querySelector(\'#customAns\').value=this.value"><span>'+esc(a)+'</span></label>').join(''):'')+
   field('标准答案','<textarea id="customAns"  rows="4" placeholder="输入自定义标准答案（多空填空题请用中文分号 ； 分隔）">'+esc(q.answer||'')+'</textarea>')+
   field('解析 / 补充说明（可选）','<textarea id="customExplain" rows="3" placeholder="可填写解题思路或补充笔记">'+esc(q.analysis||'')+'</textarea>')+
@@ -431,6 +436,7 @@ function clearCustomAnsImg(){
  renderCustomAnsPreview()
 }
 async function saveCustomAnswer(btn){
+ if(current.run.mode===memoryMode&&!$('#customAns').value.trim()&&!ansEditState.preview)return say('请填写标准答案或添加答案图片')
  btn.disabled=true
  try{
   await api('edit-answer',{id:current.q.id,answer:$('#customAns').value,analysis:$('#customExplain').value,aimage:ansEditState.aimage,aimage_data:ansEditState.aimage_data,clear_crop:ansEditState.clear_crop,r:current.run.id,n:current.run.pos})

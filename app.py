@@ -258,13 +258,15 @@ def edit_answer(c,d):
     old_src=q.get('source') or {}
     old_img=old_src.get('image')
     img_name=save_answer_image(d['aimage_data']) if d.get('aimage_data') else (d.get('aimage') if d.get('aimage') and IMG_NAME.fullmatch(str(d.get('aimage'))) else None)
-    if old_img and old_img!=img_name:remove_answer_image(old_img)
     crop=None if (d.get('clear_crop') or img_name) else old_src.get('crop')
     ans=str(d.get('answer',''))
     analysis=str(d.get('analysis',''))
     a=dict(file=old_src.get('file',q['file']),page=old_src.get('page',q['page']),
            answer=ans,analysis=analysis,crop=crop,image=img_name,method='自定义修改',uncertain=False)
     has=bool(ans.strip() or crop or img_name)
+    if d.get('r') is not None and get(c,'runs',d['r'])['mode']==MEMORY_MODE:
+        check(has,'请填写标准答案或添加答案图片')
+    if old_img and old_img!=img_name:remove_answer_image(old_img)
     q.update(source=a if has else None,answer=ans,analysis=analysis,manual=True,
              audited=[x['id'] for x in allrows(c,'select id from files where b=?',row['b'])],
              review=False,status='已确认' if has else '暂无标准答案')
@@ -487,7 +489,7 @@ def session(d):
                 nav[row['n']].update(score=load(row['result'])['score'],type=qq['type'],topic=qq['topic'] or qq['chapter'] or qq['type'])
         if memory:
             # An answer may have been edited or unconfirmed since this list was saved.
-            ref=disclosed(c,q) if has_original_answer(q) else None
+            ref=disclosed(c,q) if has_memory_answer(q) else None
             if ref and q['type'] in TYPES[:2]:
                 ref['letters']=extract.selection_letters(ref['answer'])
         else:

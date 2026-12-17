@@ -133,6 +133,12 @@ def refresh_results(c,qid,q,corrected=False):
 
 def setq(c,i,q):
     old=load(get(c,'questions',i)['data'])
+    src=q.get('source') or {}
+    prior=old.get('source') or {}
+    # Keep the original lookup text across successive edits to a sourced answer.
+    if (src.get('method')=='自定义修改' and has_memory_answer(old)
+            and (src['file'],src['page'])==(prior['file'],prior['page'])):
+        src['original_answer']=prior.get('original_answer',old.get('answer') or '')
     if old.get('body')==q.get('body') and old.get('type')==q.get('type') and any(old.get(k)!=q.get(k) for k in ('answer','status','analysis','source')):
         refresh_results(c,i,q,corrected=bool(q.get('manual') and old.get('answer')!=q.get('answer')))
     c.execute("update questions set data=? where id=?",(dump(q),i))
@@ -291,12 +297,14 @@ def reparse_file(fid):
 
 def public(q):
     return {k:q.get(k) for k in ('num','file','page','body','type','chapter','topic','status','review','crop','generated','knowledge_source')}
-def has_original_answer(q):
+def has_memory_answer(q):
     src=q.get('source') or {}
-    return bool(q.get('status')=='已确认' and not q.get('review') and not q.get('generated')
-                and src.get('file') and src.get('page') and not src.get('uncertain')
-                and src.get('method') not in ('自定义修改','知识点出题','AI 建议位置')
-                and not src.get('image') and ((q.get('answer') or '').strip() or src.get('crop')))
+    if (q.get('status')!='已确认' or q.get('review') or q.get('generated') or src.get('uncertain')
+            or not src.get('file') or not src.get('page') or src.get('method') in ('知识点出题','AI 建议位置')):
+        return False
+    edited=src.get('method')=='自定义修改' and 'original_answer' in src
+    if not edited and (src.get('method')=='自定义修改' or src.get('image')):return False
+    return bool((q.get('answer') or '').strip() or src.get('crop') or src.get('image'))
 
 def listing(c,b=0):
     sql="""select q.*,coalesce(nullif(q.subject_override,''),f.subject) subject,count(i.at) attempts, sum(case when json_extract(i.result,'$.score')=100 then 1 else 0 end) correct,
@@ -306,7 +314,7 @@ def listing(c,b=0):
     out=allrows(c,sql+('where q.b=? ' if b else '')+'group by q.id order by q.f,q.id',*([b] if b else []))
     for r in out:
         data=load(r.pop('data'))
-        r.update(public(data),has_original=has_original_answer(data))
+        r.update(public(data),has_original=has_memory_answer(data))
         r['level']='重点复习' if r['focus'] else '已掌握' if r['master'] else '不熟悉' if r['attempts'] else '未做'
     return out
 

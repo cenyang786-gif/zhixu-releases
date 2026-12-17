@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as folder:
         add(f,'填空题','待核对','候选',status='答案待确认')
         add(f,'填空题','自动出题','生成内容','知识点出题',generated=True)
         add(f,'填空题','自定义内容','补录','自定义修改')
-        add(m,'判断题','1+1=2。','正确')
+        math=add(m,'判断题','1+1=2。','正确')
         opts=dict(b=b,subject='软件工程',mode='背题模式')
         assert len(app.practice_scope(c,opts)[3])==2
         assert len(app.practice_scope(c,dict(opts,subject='*'))[3])==3
@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
         page.set_default_timeout(4500)
         errors=[]
         page.on('pageerror',lambda e:errors.append(str(e)))
-        page.route('**/api/update',lambda r:r.fulfill(json=dict(repo='',pending=False,version='1.3.8')))
+        page.route('**/api/update',lambda r:r.fulfill(json=dict(repo='',pending=False,version='1.3.9')))
         page.goto('http://127.0.0.1:'+str(server.effective_port))
         def click(label):page.get_by_role('button',name=label,exact=True).first.click()
         click('背题模式')
@@ -77,6 +77,32 @@ with tempfile.TemporaryDirectory() as folder:
         expect(page.locator('[data-mark=fav]')).to_have_attribute('aria-pressed','true')
         click('收起答案')
         expect(page.locator('#memoryAnswer')).to_be_hidden()
+        click('修改答案')
+        expect(page.locator('#customAns')).to_have_value('A')
+        page.fill('#customAns','B')
+        click('取消')
+        click('修改答案')
+        expect(page.locator('#customAns')).to_have_value('A')
+        page.fill('#customAns','  ')
+        click('保存答案')
+        expect(page.locator('#modalMsg')).to_contain_text('请填写标准答案')
+        page.fill('#customAns','B')
+        page.fill('#customExplain','修改后的解析')
+        click('保存答案')
+        expect(page.locator('#memoryAnswer pre').first).to_have_text('B')
+        expect(page.locator('.correctOption')).to_contain_text('编码')
+        expect(page.locator('.memoryAnswer')).to_contain_text('已修改')
+        expect(page.locator('#memoryAnswer')).to_contain_text('修改后的解析')
+        click('修改答案')
+        expect(page.locator('#customAns')).to_have_value('B')
+        page.fill('#customExplain','再次修改解析')
+        click('保存答案')
+        expect(page.locator('#memoryAnswer')).to_contain_text('再次修改解析')
+        click('软件工程.txt · 第 1 页')
+        expect(page.locator('dialog mark')).to_have_text('A')
+        page.keyboard.press('Escape')
+        page.reload()
+        expect(page.locator('#memoryAnswer pre').first).to_have_text('B')
         page.keyboard.press('ArrowRight')
         expect(page.locator('#memoryAnswer pre').first).to_have_text('概要设计与详细设计')
         expect(page.locator('#count')).to_contain_text('已看 2 / 2')
@@ -92,11 +118,34 @@ with tempfile.TemporaryDirectory() as folder:
         page.evaluate("Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{})))")
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         page.screenshot(path=str(root/'tests/memory-mobile.png'),full_page=True)
+        click('修改答案')
+        expect(page.locator('#customAns')).to_have_value('概要设计与详细设计')
+        page.fill('#customAns','概要设计（总体设计）与详细设计')
+        click('保存答案')
+        expect(page.locator('#memoryAnswer pre').first).to_have_text('概要设计（总体设计）与详细设计')
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        click('参考答案.txt · 第 1 页')
+        expect(page.locator('dialog mark')).to_have_text('概要设计与详细设计')
+        page.keyboard.press('Escape')
         click('切换学科')
         page.select_option('#runSubject','数学')
         click('开始背题')
         expect(page.locator('#memoryAnswer pre').first).to_have_text('正确')
         expect(page.locator('.numbers button')).to_have_count(1)
+        click('修改答案')
+        page.fill('#customAns','')
+        page.set_input_files('#customImgInput',str(root/'tests/memory.png'))
+        expect(page.locator('#customImgPreview img')).to_be_visible()
+        click('保存答案')
+        expect(page.locator('#memoryAnswer img')).to_be_visible()
+        page.reload()
+        expect(page.locator('#memoryAnswer img')).to_be_visible()
+        click('修改答案')
+        click('清除答案图片')
+        page.fill('#customAns','对')
+        click('保存答案')
+        expect(page.locator('#memoryAnswer pre')).to_have_text('对')
+        expect(page.locator('#memoryAnswer img')).to_have_count(0)
         page.once('dialog',lambda dlg:dlg.accept())
         click('完成本轮')
         expect(page.locator('.courseCard.chosen')).to_contain_text('数学')
@@ -108,4 +157,15 @@ with tempfile.TemporaryDirectory() as folder:
         assert all(not q['attempts'] and not q['wrong'] for q in app.listing(c))
         assert app.get(c,'questions',first)['fav']
         assert app.get(c,'runs',run)['pos']==1
-    print('PASS source answers, subject isolation, exclusions, history, no scores, normal/exam isolation, mobile')
+        assert app.load(app.get(c,'questions',math)['data'])['source']['original_answer']=='正确'
+        assert len(app.practice_scope(c,opts)[3])==2
+        again=app.newrun(c,opts)['r']
+    assert app.session(dict(r=again))['ref']['answer']=='B'
+    assert app.session(dict(r=again,n=1))['ref']['answer']=='概要设计（总体设计）与详细设计'
+    assert not app.session(dict(r=exam))['ref']
+    assert app.session(dict(r=regular,op='submit',value='B'))['result']['score']==100
+    with app.db(True) as c:
+        app.edit_answer(c,dict(id=first,r=again,n=0,answer='A',analysis='勘误'))
+    assert app.session(dict(r=regular))['result']['score']==0
+    assert app.session(dict(r=again,n=0))['ref']['letters']=='A'
+    print('PASS source answers, subject isolation, edits, original links, reload, progress, grading, exam isolation, mobile')
