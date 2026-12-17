@@ -258,7 +258,7 @@ function bankPage(){
  const showFiles=S.files.filter(f=>f.b==bid&&(!filter.subject||filter.subject==f.subject||qs.some(q=>q.file==f.id)))
  main.innerHTML=head(esc(b.name),button('管理','editBank(bid)','settings-2')+button('添加资料','upload(bid)','plus')+primary('开始练习','setup(bid)','play'),tiny('我的题库 / '+esc(filter.subject||'全部学科')+' · '+qs.length+' 道题'))+courseCards(all)+
  metrics([['book-open','题库进度',pct(m.done,m.total),'已做 '+m.done+' · 未做 '+(m.total-m.done),'blue',"jumpBankLevel('未做')"],['check','累计答对',m.correct,'正确率 '+m.rate,'green',"go('history')"],['x','累计答错',m.errors,'错题本 '+m.wrong+' 题','orange',"goFiltered('wrong',{b:String(bid),subject:filter.subject||''})"],['award','已掌握',m.master,'查看本题库已掌握的题目','violet',"goFiltered('master',{b:String(bid),subject:filter.subject||''})"]])+
- '<div class="row wrap space">'+button('全量练习',"setup(bid,'顺序全量')",'layers')+button('背题模式','setup(bid,memoryMode)','book-open')+button('智能复习',"setup(bid,'智能复习')",'brain')+button('模拟考试',"setup(bid,'模拟考试')",'timer')+button(filter.subject?'重置「'+esc(filter.subject)+'」进度':'重置题库进度',"resetBankProgress(bid,'"+esc(filter.subject||'')+"')",'rotate-ccw','danger')+'</div>'+
+ '<div class="row wrap space">'+button('重复题对照','showDuplicates()','list-checks')+'<a class="btn" download href="/export/'+bid+'?subject='+encodeURIComponent(filter.subject||'')+'" title="仅导出文字，不含图片与学习记录">'+icon('download')+'导出纠错题库</a>'+button('全量练习',"setup(bid,'顺序全量')",'layers')+button('背题模式','setup(bid,memoryMode)','book-open')+button('智能复习',"setup(bid,'智能复习')",'brain')+button('模拟考试',"setup(bid,'模拟考试')",'timer')+button(filter.subject?'重置「'+esc(filter.subject)+'」进度':'重置题库进度',"resetBankProgress(bid,'"+esc(filter.subject||'')+"')",'rotate-ccw','danger')+'</div>'+
  (runs.length?card('继续上次练习',runList(runs.slice(0,4))):'')+card('题型分布与正确率',types(qs,bid),tiny('点击任意题型可直接专项练习'))+card('资料与导入报告',fileList(showFiles),batchButton(showFiles)||tiny('点击学科名可调整归类'))+card('题目列表','<div id="questions"></div>')
  listQuestions()
 }
@@ -580,9 +580,9 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.11'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.12'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
- card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>关闭服务后，复制整个 data 文件夹即可备份原始资料、题库和学习记录。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
+ card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')
 }
 let availableUpdate=null,noticeDismissed=false,updateDownload=null,manualCheck=false

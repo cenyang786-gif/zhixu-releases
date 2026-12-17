@@ -19,6 +19,53 @@ def kind(s):
         if re.search(TYPE_WORDS[i],s):return TYPES[i]
     return ''
 
+# Restrict type labels to headings and explicit annotations, never prose in an option.
+TYPE_NAME=r'(?:'+'|'.join(TYPE_WORDS)+r'|选择|应用题|用例图)题?'
+TYPE_HEADER=re.compile(r'^(?:(?:[一二三四五六七八九十百]+|\d+)[、.．]\s*)?(?:[【\[(（]?(?:知识点|考点|题型)[】\])）]?\s*[:：·\-]?\s*)?[【\[(（]?('+TYPE_NAME+r')[】\])）]?(?:知识点|考点|复习要点)?(?:[（(].*?[）)])?[:：]?$')
+TYPE_TAG=re.compile(r'(?:[【\[(（](?:题型[:：]?)?|题型[:：])('+TYPE_NAME+r')(?:[】\])）]|$|[，,；;])')
+
+def type_name(name):
+    return kind(name) or {'选择':TYPES[0],'应用题':TYPES[8],'用例图':TYPES[9]}.get(name,'')
+
+def heading_type(text):
+    s=re.sub(r'\s+','',text)
+    if NUM.match(s) and (INLINE.search(s) or s.endswith('选择')):return ''
+    m=TYPE_HEADER.fullmatch(s)
+    if m:
+        sub=TYPE_TAG.search(s[m.end(1):])
+        return type_name(sub[1] if sub else m[1])
+    return ''
+
+def declared_type(text):
+    s=re.sub(r'\s+','',text.split('\n',1)[0])
+    s=re.sub(r'^(?:【第\d+题】|[（(]\d+[）)]|\d+[、.．:：)）])','',s)
+    m=TYPE_TAG.search(s) or re.match(r'^('+TYPE_NAME+r')[:：]',s)
+    return type_name(m[1]) if m else ''
+
+PAGE_TOKEN=r'(?:第\s*\d+\s*页(?:\s*[,，/、]?\s*共\s*\d+\s*页)?|[-—–－]{1,3}\s*\d+\s*[-—–－]{1,3}|Page\s*\d+(?:\s*of\s*\d+)?)'
+def clean_page(text,page,mode):
+    if mode.startswith(('工作表','Word 表格','幻灯片表格')):return text
+    rows=text.strip().splitlines()
+    for i in sorted({0,len(rows)-1},reverse=True) if rows else []:
+        line=rows[i].strip()
+        if re.fullmatch(PAGE_TOKEN,line,re.I):
+            rows[i]=''
+        elif i and re.fullmatch(r'\d{1,5}(?:\s*/\s*\d{1,5})?',line):
+            prev=next((r.strip() for r in reversed(rows[:i]) if r.strip()),'')
+            # A bare numeral can itself be a correct answer or a numeric option.
+            if (int(line.split('/')[0])==page and (selection_letters(ANS.sub('',prev,count=1))
+                    or truth_value(prev) is not None or (OPT.match(prev) and prev[OPT.match(prev).end():].strip()))):
+                rows[i]=''
+    return '\n'.join(rows)
+
+def clean_choice_answer(answer,page):
+    text=answer.strip()
+    m=re.fullmatch(r'(.+?)\s*('+PAGE_TOKEN+r')',text,re.I|re.S)
+    if not m:m=re.fullmatch(r'(.+?)\s*\n\s*(\d{1,5}(?:\s*/\s*\d+)?)',text)
+    if not m:m=re.fullmatch(r'(.+?)\s+('+str(page)+r'(?:\s*/\s*\d+)?)',text,re.S)
+    if m and selection_letters(m[1]):return m[1].strip()
+    return answer
+
 def option_line(text):
     return OPT.match(text) or re.match(r'^([A-H])(?=[\u4e00-\u9fff])',text)
 
@@ -37,10 +84,22 @@ def mask_marks(raw,marks):
     return raw
 
 def option_matches(body):
-    matches=list(OPT.finditer(body))
+    matches=[m for m in OPT.finditer(body)
+             if not (m.start() and body[m.start()-1].isalnum() and body[m.start()] in 'ABCDEFGHＡＢＣＤＥＦＧＨ'
+                     and not re.match(r'[A-HＡ-Ｈ][.．、]',body[m.start():]))]
+    # Parenthetic references inside an option are not additional labels.
+    if len(matches)>=2 and matches[0][0][0] in 'AＡ':
+        matches=[m for m in matches if m[0][0] not in '（(【[' or not body[:m.start()].split('\n')[-1].strip()]
     if len(matches)<3 or matches[0][1] not in ('A','Ａ') or re.search(r'(?<!\S)[A-H][\u4e00-\u9fff]',body):
         loose=list(re.finditer(r'(?<!\S)([A-H])(?:\s*[.．、:：)）]\s*|(?=[\u4e00-\u9fff]))',body))
-        if len(loose)>len(matches) and ''.join(m[1] for m in loose)=='ABCDEFGH'[:len(loose)]:matches=loose
+        if (len(matches)<2 or matches[0][1] not in ('A','Ａ')) and len(loose)>len(matches) and ''.join(m[1] for m in loose)=='ABCDEFGH'[:len(loose)]:matches=loose
+    if len(matches)>=2:
+        # An A/B group with separate lines can contain inline references
+        # such as “与 C. 对比”. Prefer the complete, contiguous line labels.
+        starts=[m for m in matches if not body[body.rfind('\n',0,m.start())+1:m.start()].strip()]
+        labels=''.join(unicodedata.normalize('NFKC',m[1]) for m in starts)
+        if len(starts)>=2 and labels=='ABCDEFGH'[:len(starts)] and matches[-1] is starts[-1] and starts[0] is matches[0]:
+            matches=starts
     return matches
 
 def options(body):
@@ -51,6 +110,21 @@ def options(body):
         if letter!=chr(65+len(opts)):continue
         opts.append([letter,body[m.start():matches[i+1].start() if i+1<len(matches) else None].strip()])
     return opts if len(opts)>1 else []
+
+def option_fields(q):
+    if 'edited_options' in q:return q['edited_stem'],q['edited_options']
+    body=q['body']
+    marks=option_matches(body)
+    if not marks:return body,[]
+    return body[:marks[0].start()].strip(),[body[m.end():marks[i+1].start() if i+1<len(marks) else None].strip() for i,m in enumerate(marks)]
+
+def question_options(q):
+    if 'edited_options' not in q:return options(q['body'])
+    return [[chr(65+i),chr(65+i)+'. '+v] for i,v in enumerate(q['edited_options'])]
+
+def display_body(q):
+    if 'edited_options' not in q:return q['body']
+    return '\n'.join([q['edited_stem']]+[v for _,v in question_options(q)])
 
 def truth_value(text):
     s=unicodedata.normalize('NFKC',str(text)).strip().lower()
@@ -73,6 +147,8 @@ def choice_label(body):
     return kind(m[1]) if m else ''
 
 def detect(body,hint,ans,ai):
+    declared=declared_type(body)
+    if declared:return declared
     explicit=kind(body[:16]) if re.search(r'【|\[|题[：:）】\]]',body[:18]) else ''
     opts=options(body)
     label=choice_label(body)
@@ -114,13 +190,15 @@ def option_sequence_valid(body):
     return all(body[m.end():marks[i+1].start() if i+1<len(marks) else None].strip()
                for i,m in enumerate(marks))
 
-def parse(pages,fid,progress=lambda *_:None):
+def parse(pages,fid,progress=lambda *_:None,use_ai=True):
     lines=[]
     issues=[]
     for p,(text,mode) in enumerate(pages,1):
         if not text.strip():issues.append([p,'空页或无法读取，请对照原件'])
         if mode in ('OCR','图文') or '回退' in mode:issues.append([p,mode+' · 请核对文字、表格和图形'])
-        for raw in text.splitlines():
+        for raw in clean_page(text,p,mode).splitlines():
+            raw=re.sub(r'(?<!\S)([a-hａ-ｈ])(?=[.．、:：)）](?![a-z]))',lambda m:m[1].upper(),raw)
+            raw=re.sub(r'^((?:参考|正确|标准)?答案\s*[:：]\s*[A-HＡ-Ｈa-h](?:[,，、 ]?[A-HＡ-Ｈa-h])*)\s*(?:'+PAGE_TOKEN+r')$',r'\1',raw.strip(),flags=re.I)
             # A compact answer key can contain several numbered answers in one row.
             raw=re.sub(r'^(?:参考|标准|正确)?答案\s*[:：]\s*(?=\d+[.、．:：]\s*[A-H√×对错])','参考答案\n',raw.strip())
             raw=re.sub(r'(?<=\s)(?=\d+[.、．:：]\s*(?:正确|错误|[A-H√×对错、，,]+)(?:\s|$))','\n',raw)
@@ -140,7 +218,7 @@ def parse(pages,fid,progress=lambda *_:None):
     uniform=len(lines)>20 and kind(lines[0][1])==TYPES[2] and all(
         NUM.match(row) if i%2 else ANS.match(row) and SHORT.fullmatch(ANS.sub('',row,count=1))
         for i,(_,row) in enumerate(lines[1:],1))
-    while engine.current and start<len(lines):
+    while use_ai and engine.current and start<len(lines):
         stop=start
         size=0
         while stop<len(lines) and stop-start<(9 if uniform else 80) and size<6500:
@@ -168,11 +246,13 @@ def parse(pages,fid,progress=lambda *_:None):
     heads=set()
     suspect=set()
     chapter=hint=''
+    variable=False
     section=False
     q=key=None
     field='body'
     def newkey(num,txt,owner=None):
         row=dict(num=num,answer=txt,analysis='',file=fid,page=p,chapter=chapter,method='同题标注' if owner else '题号匹配',uncertain=pages[p-1][1]=='OCR')
+        if hint:row['declared']=hint
         keys.append(row)
         if owner:owner['candidates'].append(row)
         return row
@@ -181,28 +261,45 @@ def parse(pages,fid,progress=lambda *_:None):
         m=NUM.match(s) or re.match(r'^[（(]\s*(\d+)\s*[）)]\s*',s)
         num=m[1] if m else ''
         rest=s[m.end():] if m else s
+        if (not i or lines[i-1][0]!=p) and pages[p-1][1].startswith('工作表 '):
+            q=key=None
+            section=False
+            chapter=''
+            hint=heading_type(pages[p-1][1][4:])
         ty=kind(s)
+        if s.startswith('表格附注：') and pages[p-1][1].startswith(('工作表','幻灯片表格','Word 表格')):continue
         if pages[p-1][1]=='OCR' and re.fullmatch(r'[一二三四五六七八九十]+[、.．].{0,2}',s) and not ty:
             issues.append([p,raw])
             continue
         if CHAP.match(s) and not m:
+            if chapter==s and q and p!=q['page']:continue
             chapter=s
-            section=False
+            section=bool(section and not q)
+            variable=False
             hint=''
             q=key=None
             continue
         if re.fullmatch(r'(?:[一二三四五六七八九十]+、)?(?:参考|标准|正确|试题)?答案(?:及解析|汇总|区)?[：:]?',s) and not (
                 q and ANS.match(s) and i+1<len(lines) and not NUM.match(lines[i+1][1])):
             section=True
+            hint=''
+            if any(CHAP.match(v.strip()) for _,v in lines[i+1:i+3]):chapter=''
             q=key=None
             continue
-        if ty and not m and len(s)<40 and re.fullmatch(r'(?:[一二三四五六七八九十]+[.．、]\s*)?[【\[]?(?:'+'|'.join(TYPE_WORDS)+r')题?[】\]]?\s*(?:[（(].*)?[:：]?',s):
-            hint='' if ty==TYPES[0] and '单' not in s else ty
+        header=heading_type(s)
+        if header:
+            if q and p!=q['page'] and header==q.get('declared') and i+1<len(lines) and option_line(lines[i+1][1].strip()):continue
+            variable='不定项' in s
+            hint='' if header==TYPES[0] and '单' not in s else header
+            if not hint and ('知识点' in s or '考点' in s):hint=header
             q=key=None
             continue
         if section and m and (rest.endswith(('？','?')) or (i+1<len(lines) and OPT.match(lines[i+1][1].strip()))):
             section=False
             issues.append([p,'答案区疑似出现新题 · '+s])
+        if section and not m and re.fullmatch(r'(?:\d+\s*[:.、．]?\s*[A-H√×对错]+[\s,，;；]*){2,}',s):
+            for number,answer in re.findall(r'(\d+)\s*[:.、．]?\s*([A-H√×对错]+)',s):key=newkey(number,answer)
+            continue
         if ANS.match(rest) or (m and (section or SHORT.fullmatch(rest))):
             txt=ANS.sub('',rest,count=1)
             k=NUM.match(txt)
@@ -222,7 +319,8 @@ def parse(pages,fid,progress=lambda *_:None):
                 field='analysis'
             else:issues.append([p,s])
             continue
-        if re.match(r'^(?:知识点|考点)[:：]',s) and q:
+        declared=declared_type(s) if not option_line(s) else ''
+        if re.match(r'^(?:知识点|考点)[:：]',s) and q and not declared and not key:
             q['topic']=re.split('[:：]',s,1)[1]
             continue
         likely=bool(re.search(r'[？?]$|^(?:请|简述|试述|解释|计算|画出|论述|分析|什么是)|_{2,}|＿{2,}',s))
@@ -232,7 +330,7 @@ def parse(pages,fid,progress=lambda *_:None):
         # A wrapped final line ending in '?' still belongs to the numbered stem.
         continuation=(q and not key and not m and i in choice_heads and not options(q['body'])
                       and q['hint'] in ('',*TYPES[:2]) and not (q['candidates'] or ai_head))
-        if m or (not section and not option_line(s) and not continuation and (likely or bullet or fresh_group or ai_head)):
+        if m or (not section and not option_line(s) and not continuation and (likely or bullet or fresh_group or ai_head or declared)):
             heads.add(i)
             current_head=i
             key=None
@@ -240,7 +338,11 @@ def parse(pages,fid,progress=lambda *_:None):
             ai,topic,_=hints.get(i,('','',None))
             q=dict(num=num,body=raw,file=fid,page=p,chapter=chapter,topic=topic,hint=hint,ai=ai,
                    candidates=[],review=not m or pages[p-1][1]=='OCR' or not rest)
-            if hint in TYPES[:2]:q['choice_hint']=hint
+            if declared or hint:q['declared']=declared or hint
+            if re.search(r'知识点|考点',s[:16]) and (declared or hint):q['knowledge_point']=True
+            if variable or '不定项' in s:q['variable_choice']=True
+            if pages[p-1][1]=='OCR':q['ocr']=True
+            if (declared or hint) in TYPES[:2]:q['choice_hint']=declared or hint
             inline=stem_marks(raw)
             if inline:
                 # Display only a masked copy and retain the full original on disk.
@@ -314,6 +416,9 @@ def resolve(q):
     candidates=[c for c in q['candidates'] if c['answer'] or c.get('crop')]
     q.update(answer='',analysis='',source=None,status='暂无标准答案')
     if not candidates:return
+    if q['type'] in TYPES[:2]:
+        for a in candidates:
+            a['answer']=clean_choice_answer(a['answer'],a.get('page',q.get('page',1)))
     if direct_answer(q):q['review']=False
     if q['type'] in TYPES[:3]:
         for a in candidates:
@@ -322,14 +427,19 @@ def resolve(q):
                 if len(parts)==2 and (selection_letters(parts[0]) or truth_value(parts[0]) is not None):
                     a['answer'],a['analysis']=[x.strip() for x in parts]
     if q['type'] in TYPES[:2] and not any(a.get('uncertain') for a in candidates):
-        if not option_sequence_valid(q['body']):
+        if 'edited_options' not in q and not option_sequence_valid(q['body']):
             q['status']='答案待确认'
             return
         letters=selection_letters(candidates[0]['answer'])
         hint=choice_label(q['body']) or q.get('choice_hint')
         if hint in TYPES[:2]:q['type']=hint
         elif letters and not q.get('generated') and len({selection_letters(a['answer']) for a in candidates})==1:q['type']=TYPES[int(len(letters)>1)]
-        if letters and ((len(letters)>1 and q['type']==TYPES[0]) or not set(letters)<=set(k for k,_ in options(q['body']))):
+        if not letters and candidates[0]['answer']:
+            from grade import choice_key
+            if not choice_key(candidates[0]['answer'],question_options(q)):
+                q['status']='答案待确认'
+                return
+        if letters and ((len(letters)>1 and q['type']==TYPES[0]) or (len(letters)==1 and q['type']==TYPES[1] and hint and not q.get('variable_choice') and '不定项' not in q['body']) or not set(letters)<=set(k for k,_ in question_options(q))):
             q['status']='答案待确认'
             return
     for candidate in candidates:

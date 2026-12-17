@@ -127,3 +127,11 @@ html[data-theme=dark]{
 #rangeInfo small{margin-top:4px;line-height:1.55;font-size:12px}
 #startAction button{white-space:nowrap}
 @media(max-width:500px){.rangeFooter{align-items:stretch;flex-direction:column}#startAction button{width:100%}}
+
+.choiceEditor{margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:12px}
+.choiceEditor summary{font-weight:650;cursor:pointer}
+.choiceEditor textarea{flex:1;min-width:0;resize:vertical}
+.choiceEditor strong{min-width:1.2em}
+.compareText>div{max-height:65vh;overflow:auto;min-width:0}
+.compareText mark{background:#ffdf83;color:#342600;border-radius:3px}
+@media(max-width:760px){.compareText>div{max-height:42vh}}

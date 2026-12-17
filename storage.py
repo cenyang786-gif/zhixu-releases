@@ -29,7 +29,28 @@ def db(write=False):
             if write:c.execute('begin immediate')
             yield c
     finally:c.close()
+def backup_database():
+    # Before the first migration on a new version, including wizard installs.
+    if not DB.is_file() or not DB.stat().st_size:return
+    import updates
+    version=updates.config()['version']
+    updates.version(version)
+    dest=ROOT/'backups'/('before-'+version+'.sqlite3')
+    if dest.exists():return
+    dest.parent.mkdir(exist_ok=True)
+    temp=dest.with_suffix('.'+uuid.uuid4().hex+'.tmp')
+    try:
+        with db() as src:
+            target=sqlite3.connect(temp)
+            try:
+                src.backup(target)
+                if target.execute('pragma quick_check').fetchone()[0]!='ok':raise ValueError('数据库备份校验失败')
+            finally:target.close()
+        temp.replace(dest)
+    finally:temp.unlink(missing_ok=True)
+
 def init():
+    backup_database()
     with db() as c:
         c.executescript("""
         pragma journal_mode=WAL;
@@ -38,18 +59,25 @@ def init():
         create table if not exists files(id integer primary key autoincrement,b int references banks on delete cascade,name text,path text,state text,report text default '{}',checked int default 0);
         create table if not exists pages(f int references files on delete cascade,p int,txt text,mode text,primary key(f,p));
         create table if not exists questions(id integer primary key autoincrement,b int references banks on delete cascade,f int references files on delete cascade,data text,fav int default 0,focus int default 0,wrong int default 0,master int default 0,streak int default 0,due int default 0);
+        create table if not exists last_edit(q integer primary key references questions on delete cascade,data text);
+        create table if not exists merged(q integer primary key references questions on delete cascade,kept integer references questions on delete cascade);
         create table if not exists runs(id integer primary key autoincrement,b int references banks on delete cascade,mode text,started int,deadline int,pos int default 0,done int default 0);
         create table if not exists items(r int references runs on delete cascade,n int,q int references questions on delete cascade,seen int default 0,marked int default 0,draft text default 'null',shown int default 0,result text,at int,primary key(r,n),unique(r,q));
         create index if not exists history on items(q,at);
         """)
-        if 'subject' not in {r[1] for r in c.execute("pragma table_info(files)")} and c.execute('select 1 from files limit 1').fetchone():
-            directory=ROOT/'backups'
-            directory.mkdir(exist_ok=True)
-            backup=sqlite3.connect(directory/f'before-subjects-{now()}.sqlite3')
-            try:c.backup(backup)
-            finally:backup.close()
         c.execute("begin immediate")
         migrate_subjects(c)
+        # Only repair deterministic footer suffixes. Leave manual answers untouched.
+        for row in allrows(c,"select id,data from questions where json_extract(data,'$.type') in (?,?)",*TYPES[:2]):
+            q=load(row['data'])
+            if q.get('manual') or q.get('generated') or len(q.get('candidates',[]))!=1:continue
+            a=q['candidates'][0]
+            v=a.get('answer','')
+            if a.get('uncertain') or v==extract.clean_choice_answer(v,a.get('page',1)):continue
+            extract.resolve(q)
+            if q['status']=='已确认' and grade.grade(q,'D')['score'] is not None:
+                setq(c,row['id'],q)
+                refresh_results(c,row['id'],q,corrected=True)
         # Older imports marked even explicitly answered unnumbered items for review.
         for row in allrows(c,"""select id,data from questions where json_extract(data,'$.status')='答案待确认'
                 and json_extract(data,'$.num')='' and json_array_length(data,'$.candidates')=1"""):
@@ -114,6 +142,7 @@ def refresh_results(c,qid,q,corrected=False):
     changed=False
     for item in allrows(c,'select r,n,draft,result from items where q=? and result is not null',qid):
         old=load(item['result'])
+        if old.get('cause') in ('识别有误','标准答案有误'):continue
         pending=old.get('score') is None and old.get('status') in ('答案待确认','暂无标准答案')
         if not corrected and not pending:continue
         user=load(item['draft'])
@@ -139,8 +168,10 @@ def setq(c,i,q):
     if (src.get('method')=='自定义修改' and has_memory_answer(old)
             and (src['file'],src['page'])==(prior['file'],prior['page'])):
         src['original_answer']=prior.get('original_answer',old.get('answer') or '')
-    if old.get('body')==q.get('body') and old.get('type')==q.get('type') and any(old.get(k)!=q.get(k) for k in ('answer','status','analysis','source')):
-        refresh_results(c,i,q,corrected=bool(q.get('manual') and old.get('answer')!=q.get('answer')))
+    if old.get('body')==q.get('body') and (old.get('type')==q.get('type') or (old.get('type') in TYPES[:2] and q.get('type') in TYPES[:2])):
+        changed=any(old.get(k)!=q.get(k) for k in ('answer','edited_options','type'))
+        if changed or any(old.get(k)!=q.get(k) for k in ('status','analysis','source')):
+            refresh_results(c,i,q,corrected=bool(q.get('manual') and changed))
     c.execute("update questions set data=? where id=?",(dump(q),i))
 def match(c,b):
     fs=allrows(c,"select * from files where b=?",b)
@@ -160,7 +191,14 @@ def match(c,b):
             # user relabels that item. Other documents must share its subject.
             choices=(original.get((f['id'],a['num'])) or index.get((f['subject'],a['num']),[])) if a['num'] else []
             same=[q for q in choices if a['chapter'] and a['chapter']==q['chapter']]
-            choices=same or choices
+            if len(choices)>1 and a.get('chapter') and not same:
+                # A chapter explicitly identified in the key cannot be silently
+                # mapped to another chapter with the same question number.
+                choices=[q for q in choices if not q['chapter']]
+            else:choices=same or choices
+            if len(choices)>1 and a.get('declared'):
+                exact=[q for q in choices if q['type']==a['declared']]
+                if exact:choices=exact
             if len(choices)>1:
                 compatible=[q for q in choices if (q['type']==TYPES[2] and extract.truth_value(a['answer']) is not None)
                             or (q['type'] in TYPES[:2] and extract.selection_letters(a['answer']) and set(extract.selection_letters(a['answer']))<={k for k,_ in extract.options(q['body'])})]
@@ -275,12 +313,14 @@ def reparse_file(fid):
             b=get(c,'files',fid)['b']
             existing=allrows(c,'select id,data from questions where f=? order by id',fid)
             affected=[r[0] for r in c.execute('select distinct i.r from items i join questions q on q.id=i.q where q.f=?',(fid,))]
-            if len(existing)==len(qs) and affected:
+            protected={r['id'] for r in existing if load(r['data']).get('manual')}
+            if len(existing)==len(qs) and (affected or protected):
                 for row,q in zip(existing,qs):
                     old=load(row['data'])
                     if not old.get('manual'):setq(c,row['id'],q)
             else:
                 answered={r[0] for r in c.execute('select distinct i.q from items i join questions q on q.id=i.q where q.f=? and i.at is not null',(fid,))}
+                answered.update(protected)
                 for row in existing:
                     if row['id'] not in answered:
                         c.execute('delete from questions where id=?',(row['id'],))
@@ -296,7 +336,7 @@ def reparse_file(fid):
         with db() as c:c.execute("update files set state='解析失败', report=? where id=?",(dump(dict(error=str(e)[:260])),fid))
 
 def public(q):
-    return {k:q.get(k) for k in ('num','file','page','body','type','chapter','topic','status','review','crop','generated','knowledge_source')}
+    return dict({k:q.get(k) for k in ('num','file','page','body','type','chapter','topic','status','review','crop','generated','knowledge_source')},body=extract.display_body(q))
 def has_memory_answer(q):
     src=q.get('source') or {}
     if (q.get('status')!='已确认' or q.get('review') or q.get('generated') or src.get('uncertain')
@@ -311,10 +351,133 @@ def listing(c,b=0):
     sum(case when json_extract(i.result,'$.score')<100 then 1 else 0 end) errors,max(i.at) last
     from questions q join files f on f.id=q.f left join items i on i.q=q.id """
     # File IDs follow selection order; question IDs now reflect worker completion.
-    out=allrows(c,sql+('where q.b=? ' if b else '')+'group by q.id order by q.f,q.id',*([b] if b else []))
+    out=allrows(c,sql+'where q.id not in (select q from merged) '+('and q.b=? ' if b else '')+'group by q.id order by q.f,q.id',*([b] if b else []))
     for r in out:
         data=load(r.pop('data'))
         r.update(public(data),has_original=has_memory_answer(data))
         r['level']='重点复习' if r['focus'] else '已掌握' if r['master'] else '不熟悉' if r['attempts'] else '未做'
     return out
 
+
+def health(q):
+    reasons=[]
+    if q.get('declared') and q['declared']!=q['type'] and not q.get('manual'):reasons.append('原文题型不一致')
+    if q['type'] in TYPES[:2]:
+        opts=extract.question_options(q)
+        _,values=extract.option_fields(q)
+        if 'edited_options' not in q and not extract.option_sequence_valid(q['body']):reasons.append('选项缺失、重复编号或顺序异常')
+        elif len({grade.normalize(v) for v in values})!=len(values):reasons.append('选项内容重复')
+        answers=[q['answer']] if q.get('answer') else [a.get('answer','') for a in q.get('candidates',[])]
+        for v in answers:
+            if not v:continue
+            key=grade.choice_key(v,opts)
+            if not key:
+                if v.strip() in ('0','Ｏ','O','〇','8','6','1','I'):reasons.append('字母与数字易混，请对照原图')
+                else:reasons.append('答案含页码或非选项文字')
+            elif not set(key)<={k for k,_ in opts}:reasons.append('答案超出选项范围')
+            elif q['type']==TYPES[0] and len(key)!=1:reasons.append('单选题有多个答案')
+            elif q['type']==TYPES[1] and len(key)<2 and not q.get('variable_choice') and '不定项' not in q['body']:reasons.append('多选题仅一个答案')
+    if q.get('ocr') and q.get('review'):reasons.append('扫描件需核对')
+    if q.get('status')!='已确认':reasons.append(q.get('status') or '待核对')
+    elif q['type'] in TYPES[2:4] and not (q.get('source') or {}).get('image'):
+        result=grade.grade(q,[])
+        if result['score'] is None:reasons.append(result['note'])
+    if q.get('review') and not reasons:reasons.append('题目待核对')
+    return list(dict.fromkeys(reasons))
+
+def protected_questions(c,fid):
+    # Untouched slots in an old practice list have no student response to remap.
+    return {r[0] for r in c.execute('''select distinct i.q from items i join questions q on i.q=q.id
+        join runs r on i.r=r.id where q.f=? and (i.seen or i.result is not null or i.shown or i.marked
+        or i.draft not in ('null','""','[]') or (r.deadline>0 and not r.done))''',(fid,))}
+
+def inspect_questions(c,f):
+    # Match by source coordinates, never by position in a possibly changed list.
+    from collections import defaultdict
+    fid=f['id']
+    pages=[(r['txt'],r['mode']) for r in allrows(c,'select txt,mode from pages where f=? order by p',fid)]
+    path=ROOT/(f.get('path') or '')
+    report=None
+    if path.suffix=='.docx' and path.is_file():
+        try:report=word_import.structured(path,pages,fid)
+        except Exception:traceback.print_exc()
+    if not report:report=extract.parse(pages,fid,use_ai=False)
+    lookup=defaultdict(list)
+    def key(q):return q['page'],q.get('chapter',''),q.get('num','')
+    for q in report['questions']:lookup[key(q)].append(q)
+    active=protected_questions(c,fid)
+    issues=[]
+    targets={}
+    for row in allrows(c,'select id,data from questions where f=?',fid):
+        old=load(row['data'])
+        reasons=health(old)
+        choices=lookup[key(old)]
+        if len(choices)>1 or not old.get('num'):
+            bodies={old['body']}
+            if old['type']==TYPES[3] and old.get('answer') and old['body'].count('____')==1:
+                bodies.add(old['body'].replace('____',old['answer']))
+            choices=[q for q in choices if q['body'] in bodies or (old.get('knowledge_source') and knowledge.strip_num(q['body'])==old['knowledge_source'])]
+        new=choices[0] if len(choices)==1 else None
+        if new and not old.get('manual'):
+            if new.get('declared') and new['type']!=old['type']:reasons.append('原文标为'+new['type'])
+            if new['type'] in TYPES[:2] and not old.get('generated') and new['body']!=old['body'] and extract.options(new['body']):
+                reasons.append('选项与重新提取的原文不同')
+        if not reasons:continue
+        if new and new.get('ocr') and not engine.current.get('vision'):
+            reasons.append('需要支持图片的云端模型或手动核对')
+            new=None
+        if new and row['id'] in active and (new['type']!=old['type'] or new['body']!=old['body'] or knowledge.is_knowledge_statement(new)):
+            reasons.append('已有作答或浏览记录，请手动核对')
+            new=None
+        if new and not old.get('manual'):
+            if not new['candidates']:
+                new['candidates']=[a for a in old.get('candidates',[]) if a.get('method')=='题号匹配']
+            targets[row['id']]=(row['data'],new)
+        issues.append(dict(id=row['id'],reasons=list(dict.fromkeys(reasons)),retry=row['id'] in targets))
+    return issues,targets
+
+def repair_questions(fid):
+    with db() as c:
+        f=get(c,'files',fid)
+        issues,targets=inspect_questions(c,f)
+    if engine.current.get('vision'):
+        # A second transcription is used only where both complete readings agree.
+        # Conflicting letters and incomplete option groups still need a human.
+        scans={}
+        for _,q in targets.values():
+            if not q.get('ocr') or not q['num'] or q['type'] not in TYPES[:3] or len(q['candidates'])!=1:continue
+            p=q['page']
+            if p not in scans:
+                try:
+                    reading=engine.ocr(documents.preview(ROOT/f['path'],p))
+                    scans[p]=extract.parse([(reading,'OCR')],fid,use_ai=False)['questions']
+                except Exception:scans[p]=[]
+            readings=[x for x in scans[p] if x['num']==q['num'] and x['type']==q['type']]
+            if len(readings)!=1 or len(readings[0]['candidates'])!=1:continue
+            other=readings[0]
+            a=q['candidates'][0]
+            if a['method'] not in ('同题标注','题干括号内标记') or a['page']!=p:continue
+            if word_import.norm(q['body'])!=word_import.norm(other['body']):continue
+            if word_import.norm(a['answer'])!=word_import.norm(other['candidates'][0]['answer']):continue
+            if q['type'] in TYPES[:2] and not extract.selection_letters(a['answer']):continue
+            if q['type']==TYPES[2] and extract.truth_value(a['answer']) is None:continue
+            q['review']=a['uncertain']=False
+            a['method']='原页两次转录一致'
+    points=[q for _,q in targets.values() if knowledge.is_knowledge_statement(q)]
+    if points:knowledge.enrich_questions(points,[],fid,subject=f['subject'])
+    fixed=0
+    with db(True) as c:
+        active=protected_questions(c,fid)
+        for i,(snapshot,q) in targets.items():
+            row=c.execute('select data from questions where id=?',(i,)).fetchone()
+            if not row or row[0]!=snapshot:continue
+            extract.resolve(q)
+            if health(q):continue
+            old=load(snapshot)
+            if (q['type']!=old['type'] or q['body']!=old['body']) and i in active:continue
+            c.execute('insert or replace into last_edit values(?,?)',(i,snapshot))
+            setq(c,i,q)
+            refresh_results(c,i,q,corrected=True)
+            fixed+=1
+        if fixed:c.execute("update files set state='待核对',checked=0 where id=?",(fid,))
+    return dict(fixed=fixed,total=len(issues))

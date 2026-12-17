@@ -161,6 +161,8 @@ function feedback(ref,result){
  return '<div class="feedback '+(v?.style||'')+'">'+
  (result?'<div class="verdict" role="status"><span aria-hidden="true">'+icon(v.symbol,22)+'</span><h3>'+v.title+'</h3></div>'+
  (note?tiny(esc(note)):'')+(result.checks?.map((ok,i)=>tag('第 '+(i+1)+' 空 '+(ok?'✓':'×'),ok?'green':'red')).join('')||'')+points:'')+
+ (result&&(result.cause||result.score!=null&&result.score<100)&&!current.run.deadline?
+  '<div class="row wrap space">'+tiny('本次错因')+['自己做错','识别有误','标准答案有误'].map((s,i)=>button(s,'setCause('+i+')','',result.cause===s?'selected':'')).join('')+(result.cause&&result.cause!=='自己做错'?tiny('已从错题统计中排除本次作答'):'')+'</div>':'')+
  answerBlock+
  (ref.analysis?'<h3>解析</h3><pre>'+esc(ref.analysis)+'</pre>':'')+
  kpBlock+
@@ -256,11 +258,11 @@ function toggleMemoryAnswer(){
 function drawMemory({run,q,nav,ref}){
  const n=run.pos,total=nav.length,seen=nav.filter(i=>i.seen).length
  const choices=S.types.indexOf(q.type)<2&&q.options.length
- const stem=choices?q.body.split(q.options[0][1])[0]:q.body
+ const stem=choices?q.stem:q.body
  const src=ref?.source
  const edited=src?.method==='自定义修改'
  const answer=ref?'<div class="memoryAnswer"><div class="row between wrap"><h3>'+icon('book-open',18)+(edited?'标准答案'+tag('已修改','blue'):'原文标准答案')+'</h3>'+
-  '<div class="row wrap">'+link('修改答案','openAnswerEditor()','pencil')+
+  '<div class="row wrap">'+link('修改答案','openAnswerEditor()','pencil')+optionLink(q)+
   '<button id="memoryToggle" class="link" aria-controls="memoryAnswer" aria-expanded="true" onclick="toggleMemoryAnswer()">收起答案</button></div></div>'+
   '<div id="memoryAnswer">'+(ref.answer?'<pre>'+esc(ref.answer)+'</pre>':'')+
   (ref.image?'<img class="original" alt="答案图片" src="'+ref.image+'">':'')+
@@ -305,11 +307,11 @@ function draw(data){
  (run.done?(exam?examReport(nav):practiceReport(nav)):'')+typeSwitchBar(run,live)+
  '<div class="study"><section id="work"><div class="row between wrap"><div class="row wrap">'+tag(q.subject,'violet')+tag(q.type,'blue')+(q.generated?tag('知识点出题','green'):'')+tiny('第 '+(n+1)+' / '+total+' 题　'+esc(q.chapter)+(q.topic?' · 来源知识点：'+esc(q.topic):''))+'</div>'+
  (live?button(marked?'取消标记':'待检查',"move('mark')",'flag',marked?'selected':''):markButtons(q))+'</div>'+
- '<div class="stem">'+esc(q.options.length&&S.types.indexOf(q.type)<2?q.body.split(q.options[0][1])[0]:q.body)+'</div>'+
+ '<div class="stem">'+esc(q.options.length&&S.types.indexOf(q.type)<2?q.stem:q.body)+'</div>'+
  (!live?'<div id="masteryStatus">'+masteryStatus(q)+'</div>':'')+
  (q.image?'<img class="original" src="'+q.image+'">':'')+
  '<fieldset '+(result||run.done?'disabled':'')+' id="answers">'+inputArea(q,value,!!result||!!run.done)+'</fieldset>'+
- '<div class="row between wrap space">'+(live?tiny('考试中 · 作答自动保存'):'<div class="row wrap">'+link('查看原文','viewStem()','file-search')+link('修改答案','openAnswerEditor()','pencil')+reviewStatus(q)+'</div>')+
+ '<div class="row between wrap space">'+(live?tiny('考试中 · 作答自动保存'):'<div class="row wrap">'+link('查看原文','viewStem()','file-search')+link('修改答案','openAnswerEditor()','pencil')+optionLink(q)+reviewStatus(q)+'</div>')+
  '<div class="row wrap">'+(!exam&&!run.done&&!result?(!ref?button('查看答案',"move('reveal')",'eye'):button('隐藏答案',"move('hide')",'eye-off')):'')+(!exam&&!run.done&&!result?primary('提交答案',"move('submit')",'check'):!exam&&result?button('重做本题',"move('reset-item')",'rotate-ccw'):'')+'</div></div>'+
  '<span id="wait"></span>'+(ref?feedback(ref,result):'')+
  '<div class="row between space">'+(n?button('上一题',"move('read',"+(n-1)+')','arrow-left'):'<span></span>')+
@@ -393,14 +395,15 @@ async function leave(){
  go(collectionFor(run)?.route||'bank/'+run.b)
 }
 let ansEditState={aimage:null,aimage_data:null,clear_crop:false,preview:''}
-async function openAnswerEditor(){
+function optionLink(q){return S.types.slice(0,2).includes(q.type)?link('修改选项','openAnswerEditor(true)','list-checks'):''}
+async function openAnswerEditor(optionsOpen=false){
  if(!current||busy)return
  const item=current
  const q=await api('detail',{id:item.q.id})
  if(current!==item||route!=='practice'||busy)return
  const src=q.source||{}
  ansEditState={aimage:src.image||null,aimage_data:null,clear_crop:false,preview:src.image?'/answer-image/'+src.image:(current.ref?.image||'')}
- pop('自定义修改答案','<p class="excerpt">'+esc(q.body||'图形题')+'</p>'+
+ pop(optionsOpen?'修改选项与答案':'自定义修改答案','<p class="excerpt">'+esc(item.q.body||'图形题')+'</p>'+editTools(q,item.q.id,optionsOpen)+
   (item.run.mode===memoryMode?tiny('保存后，背题和练习将使用新答案。已提交的客观题可能重新判定对错，上传的原文件保持不变。'):'')+
   (q.status=='答案待确认'?[...new Set((q.candidates||[]).map(a=>a.answer).filter(Boolean))].map(a=>'<label class="row"><input type="radio" name="suggestedAnswer" value="'+esc(a)+'" onchange="document.querySelector(\'#customAns\').value=this.value"><span>'+esc(a)+'</span></label>').join(''):'')+
   field('标准答案','<textarea id="customAns"  rows="4" placeholder="输入自定义标准答案（多空填空题请用中文分号 ； 分隔）">'+esc(q.answer||'')+'</textarea>')+
@@ -446,7 +449,7 @@ async function saveCustomAnswer(btn){
  if(current.run.mode===memoryMode&&!$('#customAns').value.trim()&&!ansEditState.preview)return say('请填写标准答案或添加答案图片')
  btn.disabled=true
  try{
-  await api('edit-answer',{id:current.q.id,answer:$('#customAns').value,analysis:$('#customExplain').value,aimage:ansEditState.aimage,aimage_data:ansEditState.aimage_data,clear_crop:ansEditState.clear_crop,r:current.run.id,n:current.run.pos})
+  await api('edit-answer',{...choiceData(),id:current.q.id,answer:$('#customAns').value,analysis:$('#customExplain').value,aimage:ansEditState.aimage,aimage_data:ansEditState.aimage_data,clear_crop:ansEditState.clear_crop,r:current.run.id,n:current.run.pos})
   modal.onpaste=null
   modal.close()
   await move('read')
@@ -548,3 +551,9 @@ window.addEventListener('keydown',e=>{
  }
 })
 
+
+async function setCause(index){
+ const {id:r,pos:n}=current.run
+ await api('cause',{r,n,cause:['自己做错','识别有误','标准答案有误'][index]})
+ await move('read')
+}

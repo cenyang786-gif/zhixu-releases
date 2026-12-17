@@ -1,7 +1,7 @@
 """Keep logical Word paragraphs and map them to the original print layout."""
 import re,unicodedata,bisect
 from collections import Counter
-import docx
+import docx,extract
 from docx.oxml.ns import qn
 from extract import NUM,ANS,OPT,CHAP,stem_marks,mask_marks,detect,kind,options,selection_letters,truth_value,EXP
 from engine import TYPES
@@ -39,10 +39,30 @@ def structured(path,pages,fid):
             cells=[' '.join(c.text.split()) for c in r.cells]
             if any(cells):rows.append(' | '.join(cells))
         return '\n'.join(rows)
+    if d.tables and not any(NUM.match(p.text) or PAREN.match(p.text) for p in ps):
+        from documents import sheet
+        find=pagemap(pages)
+        parts=[[] for _ in pages]
+        for table in d.tables:
+            rows=[[c.text.strip() for c in r.cells] for r in table.rows]
+            if not rows or not any(x in ('题目','题干','问题') for x in rows[0]):return
+            column=next(i for i,x in enumerate(rows[0]) if x in ('题目','题干','问题'))
+            for n,row in enumerate(rows[1:],1):
+                if column>=len(row) or not row[column]:continue
+                page,located,_=find(row[column])
+                if not located:return
+                labels=rows[0]
+                if not set(labels)&{'题号','序号'}:labels=['题号']+labels;row=[str(n)]+row
+                parts[page-1].append(sheet([labels,row]))
+        if any(parts):
+            result=extract.parse([('\n'.join(group),'Word 表格') for group in parts],fid,use_ai=False)
+            result['method']='Word 表格结构识别'
+            return result
     bracketed=sum(bool(BRACKET.match(p.text.strip())) for p in ps)
     if bracketed>=2:
         if any(OPT.search(p.text) for p in ps):return
         find=pagemap(pages)
+        hint=''
         qs,issues,chapter,q,ans_lines,ans_page=[],[],'',None,[],1
         def flush():
             if q is not None and ans_lines:
@@ -58,20 +78,26 @@ def structured(path,pages,fid):
             first=text.splitlines()[0].strip()
             page,located,_=find(first)
             if CHAP.match(first) and not BRACKET.match(first):
+                hint=''
                 chapter=first
+                continue
+            if extract.heading_type(text):
+                flush()
+                q=None
+                hint=extract.heading_type(text)
                 continue
             bm=BRACKET.match(text)
             if bm:
                 flush()
                 q=dict(num=str(int(bm[1])),body=text,file=fid,page=page,chapter=chapter,topic='',
-                       type=TYPES[5],candidates=[],review=not located)
+                       type=extract.declared_type(text) or hint or TYPES[5],candidates=[],review=not located)
                 if not located:issues.append([page,'页码需核对 · '+first[:45]])
                 qs.append(q)
                 ans_lines=[]
                 ans_page=page
             elif q is not None:
                 if not ans_lines:ans_page=page
-                ans_lines.append(text)
+                ans_lines.append(ANS.sub('',text,count=1) if not ans_lines else text)
             else:
                 issues.append([page,text])
         flush()
@@ -83,11 +109,12 @@ def structured(path,pages,fid):
     markers=sum(bool(ANS.match(s.strip())) for p in ps for s in p.text.splitlines())
     numbered=sum(bool(NUM.match(p.text)) for p in ps)
     outline=sum(bool(PAREN.match(p.text)) for p in ps)
-    if not ((markers>=2 and markers==numbered+lists) or (outline>=3 and any(SECTION.fullmatch(p.text.strip()) for p in ps))):return
+    if not ((markers>=2 and markers==numbered+lists) or (outline>=3 and any(extract.heading_type(p.text) for p in ps))):return
     find=pagemap(pages)
     qs=[]
     issues=[]
     chapter=hint=choice_hint=''
+    variable=False
     q=a=None
     heads=0
     def candidate(text,method,uncertain=False):
@@ -114,17 +141,19 @@ def structured(path,pages,fid):
         for j,raw in enumerate(p.text.splitlines()):
             s=raw.strip()
             if not s:continue
+            if re.fullmatch(extract.PAGE_TOKEN,s,re.I):continue
             page,located,before=find(s)
+            if a and s==str(page) and selection_letters(a['answer']) and options(q['body']):continue
             if CHAP.match(s):
                 chapter=s
                 hint=choice_hint=''
                 q=a=None
                 continue
-            sec=SECTION.fullmatch(s)
+            sec=extract.heading_type(s)
             if sec:
-                name=sec[1]
-                choice_hint=kind(name) if '单' in name or '多' in name else ''
-                hint=kind(name) or (TYPES[0] if name=='选择' else TYPES[9] if name in ('用例图','应用题') else '')
+                variable='不定项' in s
+                hint=TYPES[9] if '应用题' in s else sec
+                choice_hint=hint if hint in TYPES[:2] and ('单' in s or '多' in s or '不定项' in s) else ''
                 q=a=None
                 continue
             if s.startswith(('（注：','(注：')):
@@ -140,8 +169,12 @@ def structured(path,pages,fid):
             if q and not a and ((hint==TYPES[2] and truth_value(s) is not None) or (options(q['body']) and selection_letters(s))):
                 candidate(s,'同题独立答案行')
                 continue
+            if (NUM.match(s) or OPT.match(s)) and re.search(r'(?:正确|参考|标准)?答案[:：]',s):return
             m=NUM.match(s)
             paren=PAREN.match(s) if outline>=3 else None
+            if listed and q and OPT.match(s):
+                q['body']+='\n'+raw
+                continue
             if j==0 and (listed or m or paren or (bold and hint==TYPES[5])):
                 heads+=1
                 auto=re.search(r'(\d+)[.、)]$',before) if listed else None
@@ -152,21 +185,30 @@ def structured(path,pages,fid):
                   candidates=[],review=not located or (listed and not number) or (not match and not (bold and hint==TYPES[5])))
                 if not located:issues.append([page,'页码需核对 · '+s[:45]])
                 qs.append(q)
-                if choice_hint:q['choice_hint']=choice_hint
-                if hint==TYPES[2] and re.search(r'[√×✓✗✔✘]$',s):
+                if variable:q['variable_choice']=True
+                label=extract.declared_type(s)
+                if label:q['hint']=label
+                if label or hint:q['declared']=label or hint
+                if (label or choice_hint) in TYPES[:2]:q['choice_hint']=label or choice_hint
+                if q['hint']==TYPES[2] and re.search(r'[√×✓✗✔✘]$',s):
                     candidate(s[-1],'原题末尾的判断标记',False)
                     q['body']=s[:-1]
                 elif hits:=stem_marks(s):
                     q['body']=mask_marks(s,hits)
                     for hit in hits:candidate(hit[1],'题干括号内标记',len(hits)>1)
-                elif paren and underline and hint in ('',TYPES[0],TYPES[3]):
+                elif underline and q['hint'] in ('',*TYPES[:2],TYPES[3]) and not OPT.search(s):
                     pieces=[]
                     for run in p.runs:
                         if not run.text:continue
                         marked=bool(run.underline)
                         if pieces and pieces[-1][0]==marked:pieces[-1][1]+=run.text
                         else:pieces.append([marked,run.text])
-                    if ''.join(x for _,x in pieces)==raw:
+                    if ''.join(x for _,x in pieces)==raw and any(marked and x.strip() for marked,x in pieces):
+                        if q['hint'] in TYPES[:2]:
+                            # Supply the exact underlined phrase as the correct option.
+                            q['anchor']=[x.strip() for marked,x in pieces if marked and x.strip()]
+                            q['knowledge_point']=True
+                            continue
                         q['body']=''.join('____' if marked else x for marked,x in pieces)
                         blanks_ans=[x.strip() for marked,x in pieces if marked and x.strip()]
                         if blanks_ans:candidate('；'.join(blanks_ans),'Word 下划线选区',False)
@@ -189,6 +231,9 @@ def structured(path,pages,fid):
         ans=next((a['answer'] for a in q['candidates']),'')
         section=q.pop('hint')
         ty=detect(q['body'],q.get('choice_hint','') if section==TYPES[0] and options(q['body']) else section,ans,'')
+        if q.get('anchor') and (ans or options(q['body'])):
+            q.pop('anchor')
+            q.pop('knowledge_point')
         if ty==TYPES[-1] and ans and len(ans)>45:ty=TYPES[8] if re.search('分析|对比|设计|排查',q['body']) else TYPES[5]
         if ty==TYPES[-1] or (ty in TYPES[:2] and not options(q['body'])):q['review']=True
         if not ans and ty in TYPES[:4]:q['review']=True

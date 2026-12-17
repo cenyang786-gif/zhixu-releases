@@ -38,6 +38,7 @@ async function report(id){
  if(r.error){main.innerHTML=title+card('解析失败',esc(r.error),button('重试','retry()'));paint();return}
  const diff=r.detected-count
  main.innerHTML=title+metrics([['scan-text','识别候选',r.detected,'编号行 '+r.numbered+' · AI 建议 '+r.ai+(r.generated?' · 知识点出题 '+r.generated:'')],['list-checks','已提取',count,'已分类 '+qs.filter(q=>q.type).length+' 题','green'],['link','已匹配',qs.filter(q=>q.status=='已确认').length,'暂无答案 '+qs.filter(q=>q.status=='暂无标准答案').length+' 题','violet'],['circle-alert','待确认',pendingRows.length,'AI 失败 '+r.failed+' 段 · 读取异常或空页 '+r.issues.filter(x=>x[1].includes('空页')).length,'orange']])+
+ healthCard(r.health||[])+
  card('完整性核对', '<p>'+(f.checked?tag(r.batch_checked?'已核对 · 批量核对':'已核对 · 导入完成','green'):tag('待核对','orange')+' '+batchButton([f]))+'　共 '+f.total+' 页，'+(diff>0?'比识别候选少 '+diff+' 题':diff<0?'已补录 '+(-diff)+' 题':'候选与提取数一致')+'。候选数无法证明没有漏题，请逐页检查原件。</p><div class="row wrap">'+S.types.map(t=>tag(t+' '+qs.filter(q=>q.type==t).length)).join('')+'</div>'+
  (r.issues.length?'<details><summary>待核对片段与页面提示 · '+r.issues.length+'</summary>'+r.issues.map(([p,s])=>'<p>'+link('第 '+p+' 页','source('+id+','+p+')')+' '+esc(s)+'</p>').join('')+'</details>':'')+
  (r.keys.length?'<details><summary>独立答案与匹配情况 · '+r.keys.length+'</summary>'+r.keys.map(a=>'<p>'+link('第 '+a.page+' 页','source('+id+','+a.page+')')+'题号 '+esc(a.num)+' · 对应 '+a.count+' 题　'+esc(a.answer)+'</p>').join('')+'</details>':'')+
@@ -58,9 +59,42 @@ async function checkFile(){
 }
 async function source(f,p,match=''){
  const pg=await api('page',{f,p})
- const key=match.split('\n')[0].trim(),i=key?pg.txt.indexOf(key):-1
- const text=i<0?esc(pg.txt):esc(pg.txt.slice(0,i))+'<mark>'+esc(key)+'</mark>'+esc(pg.txt.slice(i+key.length))
- pop('原文 · '+esc(file(f).name),'<div class="actions">'+(p>1?button('上一页','source('+f+','+(p-1)+')'):'')+tiny(p+' / '+file(f).total+' 页 · '+esc(pg.mode))+(p<file(f).total?button('下一页','source('+f+','+(p+1)+')'):'')+sourceLink(f)+'</div><pre>'+text+'</pre>'+(pg.visual?'<img class="original" src="/source/'+f+'?p='+p+'">':''),true)
+ const q=route==='practice'&&current?.ref?current.q:null
+ const ref=q?current.ref:null
+ const norm=s=>s.normalize('NFKC').replace(/\s/g,'')
+ const offsets=[]
+ let compact=''
+ for(let i=0;i<pg.txt.length;i++){
+  const chars=norm(pg.txt[i])
+  for(let j=0;j<chars.length;j++)offsets.push(i)
+  compact+=chars
+ }
+ function locate(value,start=0){
+  const key=norm(value||'')
+  if(!key)return null
+  const i=compact.indexOf(key,start)
+  if(i<0||key.length===1&&compact.indexOf(key,i+1)!==-1)return null
+  return [offsets[i],offsets[i+key.length-1]+1]
+ }
+ const ans=ref?.source?.original_answer??ref?.answer
+ const body=ref?.knowledge_source||q?.stem||q?.body
+ const stem=body&&locate(body.split('\n')[0].split(/_{2,}/)[0])
+ const begin=stem?norm(pg.txt.slice(0,stem[0])).length:0
+ function markedAnswer(){
+  for(const [prefix,suffix] of [['答案：',''],['答案】',''],['（','）']]){
+   const key=norm(prefix+ans+suffix)
+   const i=compact.indexOf(key,begin)
+   if(i<0||(!stem&&compact.indexOf(key,i+1)!==-1))continue
+   const at=i+norm(prefix).length
+   return [offsets[at],offsets[at+norm(ans).length-1]+1]
+  }
+  return locate(ans,begin)
+ }
+ const key=ans&&ref.source?.file===f&&ref.source?.page===p?markedAnswer():null
+ const hit=key||stem||locate(match.split('\n')[0])
+ const text=!hit?esc(pg.txt):esc(pg.txt.slice(0,hit[0]))+'<mark>'+esc(pg.txt.slice(...hit))+'</mark>'+esc(pg.txt.slice(hit[1]))
+ const original='<div>'+tiny(key?'已定位答案原文':hit?'已定位原文片段，请核对答案位置':'未唯一定位，请查看原页')+'<pre>'+text+'</pre>'+(pg.visual?'<img class="original" src="/source/'+f+'?p='+p+'">':'')+'</div>'
+ pop('原文 · '+esc(file(f).name),'<div class="actions">'+(p>1?button('上一页','source('+f+','+(p-1)+')'):'')+tiny(p+' / '+file(f).total+' 页 · '+esc(pg.mode))+(p<file(f).total?button('下一页','source('+f+','+(p+1)+')'):'')+sourceLink(f)+'</div>'+(q?'<div class="split compareText"><div><h3>当前题目</h3><pre>'+esc(q.body)+'</pre><h3>当前答案</h3><pre>'+esc(ref.answer||ref.status)+'</pre></div>'+original+'</div>':original),true)
  modal.querySelector('mark')?.scrollIntoView({block:'center'})
 }
 async function edit(id){
@@ -79,6 +113,7 @@ async function edit(id){
  pop(id?'核对原文':'补录原题','<div class="split"><div><div class="row">'+names('srcfile',S.files.filter(x=>x.b==file(fid).b&&x.total&&(x.id==fid||x.subject===(question(id)?.subject||file(fid).subject))),fid,'','loadPage(1)')+button('','loadPage(selectedPage.p-1)','chevron-left')+button('','loadPage(selectedPage.p+1)','chevron-right')+'</div><div id="raw"></div></div><div>'+
  '<div class="row">'+field('原题号',inp('num',q.num))+field('题型',sel('kind',S.types,q.type))+'</div><div class="row">'+field('章节',inp('chap',q.chapter))+field('知识点',inp('topic',q.topic))+'</div>'+
  field('原题 · 第 <span id="qp">'+q.page+'</span> 页','<textarea id="body" rows="5"'+(q.generated?'':' readonly')+'>'+esc(q.body)+'</textarea>')+
+ '<div id="reviewTools">'+editTools(q,id)+'</div>'+
  (q.knowledge_source?field('来源知识点原文','<textarea rows="3" readonly>'+esc(q.knowledge_source)+'</textarea>'):'')+
  '<div class="row wrap">'+link('选区作为原题',"chooseText('body')")+link('框选题图',"chooseCrop('crop')")+link('清除题图',"clearCrop('crop')")+'</div><div id="crop"></div>'+
  (q.candidates.length?'<h3>候选答案</h3>'+q.candidates.map((a,i)=>button(esc(file(a.file).name)+' · 第 '+a.page+' 页 · '+esc(a.answer),'candidate('+i+')','','candidate')).join(''):'')+
@@ -86,6 +121,13 @@ async function edit(id){
  '<div class="row wrap">'+link('选区作为答案',"chooseText('ans')")+link('框选答案图',"chooseCrop('acrop')")+'<label class="link" style="margin:0;flex:none;cursor:pointer">上传答案图片<input type="file" id="reviewImgInput" accept="image/*" hidden></label>'+link('清除答案图','clearReviewImg()')+link('暂无答案','noAnswer()')+'</div><div id="acrop"></div><div id="reviewImgPreview"></div>'+
  field('原文解析 / 自定义解析','<textarea id="explain" placeholder="可直接编辑解析，或从左侧原文选取">'+esc(q.analysis)+'</textarea>')+link('选区作为解析',"chooseText('explain')")+'</div></div>'+
  '<div id="aiSuggestion"></div><div class="actions">'+(id?(route==='practice'?'':button('排除非题目','dismissQuestion()','','danger'))+(S.remote?button('AI 辅助核对','suggest(this)','sparkles'):button('连接 AI',"go('ai')",'unplug')):'')+primary(route==='practice'?'保存并返回做题':'确认并保存','saveReview()','check')+'</div>',true)
+ $('#kind').onchange=()=>{
+  if(!$('#choiceRows')&&S.types.slice(0,2).includes($('#kind').value)){
+   $('#reviewTools').innerHTML=editTools({...q,choices:[],stem:$('#body').value},id)
+   $('.choiceEditor').open=true
+  }
+  if($('.choiceEditor'))$('.choiceEditor').hidden=!S.types.slice(0,2).includes($('#kind').value)
+ }
  await loadPage(q.page)
  if(!$('#original'))return
  const raw=$('#original'),key=(q.knowledge_source||q.body||'').split('\n')[0].trim()
@@ -122,7 +164,7 @@ async function suggest(btn){
   const s=await api('suggest',{id:editing.id})
   if(!area.isConnected)return
   if(s.candidate!=null)candidate(s.candidate)
-  $('#kind').value=s.type
+  $('#kind').value=s.type;$('#kind').onchange()
   if(s.topic)$('#topic').value=s.topic
   area.textContent='建议题型为'+s.type+'。'+(s.candidate==null?'模型未选定候选答案。':'已选中第 '+(s.candidate+1)+' 个原文候选。')+'请对照原件确认后保存。'
  }catch(e){area.textContent=e.message}
@@ -177,7 +219,7 @@ function chooseCrop(k){
 }
 async function saveReview(){
  const a=$('#ap').dataset
- await api('verify',{id:editing.id,f:editing.file,page:Number($('#qp').textContent),num:$('#num').value,type:$('#kind').value,body:$('#body').value,chapter:$('#chap').value,topic:$('#topic').value,af:Number(a.file),ap:Number(a.page),answer:$('#ans').value,analysis:$('#explain').value,custom:true,aimage:reviewImg.aimage,aimage_data:reviewImg.aimage_data,...rects})
+ await api('verify',{...choiceData(),id:editing.id,f:editing.file,page:Number($('#qp').textContent),num:$('#num').value,type:$('#kind').value,body:$('#body').value,chapter:$('#chap').value,topic:$('#topic').value,af:Number(a.file),ap:Number(a.page),answer:$('#ans').value,analysis:$('#explain').value,custom:true,aimage:reviewImg.aimage,aimage_data:reviewImg.aimage_data,...rects})
  modal.close();await render(true)
  say('已保存核对结果')
 }
@@ -186,3 +228,87 @@ async function dismissQuestion(){
  await api('dismiss',{id:editing.id});modal.close();render(true)
 }
 
+
+function healthCard(rows){
+ const count=rows.filter(x=>x.retry).length
+ return card('导入体检 · '+rows.length+' 道需复核',rows.length?
+  '<details open><summary>查看异常原因与对应题目</summary>'+rows.map(x=>{
+   const q=question(x.id)
+   return '<div class="list"><div class="grow">'+tag(x.reasons.join(' · '),'orange')+
+    '<p class="excerpt">'+esc(q?.body||'已合并的题目')+'</p>'+tiny((q?'第 '+q.page+' 页 · ':'')+(x.retry?'可重新识别':'手动核对'))+'</div>'+button('核对本题','edit('+x.id+')','pencil')+'</div>'
+  }).join('')+'</details>':tiny('未发现明显的答案或选项异常，仍可对照原件抽查。'),
+  count?button('只重识别异常题','repairFile(this)','refresh-cw'):'')
+}
+async function repairFile(btn){
+ if(!confirm('只尝试修复可定位的异常题。知识点出题会发送相关片段。若已连接视觉模型，扫描题复核会发送对应整页图片。云端调用可能产生费用。已手动修改的题目会保留，已浏览或作答的题不会替换题干或题型。'))return
+ btn.disabled=true;btn.textContent='正在复核…'
+ try{
+  const r=await api('repair',{f:bid})
+  await render(true)
+  say('修复 '+r.fixed+' 道，剩余 '+(r.total-r.fixed)+' 道请对照原文核对')
+ }finally{btn.disabled=false;btn.textContent='只重识别异常题'}
+}
+function editTools(q,id,open=false){
+ const undo=q.canUndo?link('撤销上次修改','undoQuestion('+id+')','rotate-ccw'):''
+ if(!q.choices)return undo
+ const choices=q.choices.slice()
+ while(choices.length<2)choices.push('')
+ return undo+'<details class="choiceEditor" '+(open?'open':'')+'><summary>修改选项</summary>'+
+ tiny('按 A–H 顺序填写 2 至 8 项。删除后会重新编号，请同时核对标准答案。原文件保持不变。')+
+ (open?field('题型',sel('choiceKind',S.types.slice(0,2),q.type)):'')+
+ field('题干','<textarea id="choiceStem" rows="2">'+esc(q.stem)+'</textarea>')+
+ '<div id="choiceRows">'+choiceRows(choices)+'</div>'+link('添加选项','resizeChoices(-1)','plus')+'</details>'
+}
+function choiceRows(values){
+ return values.map((v,i)=>'<div class="row space"><strong>'+String.fromCharCode(65+i)+'</strong><textarea rows="2" aria-label="选项 '+String.fromCharCode(65+i)+'">'+esc(v)+'</textarea>'+
+ '<button class="plain" aria-label="删除选项 '+String.fromCharCode(65+i)+'" onclick="resizeChoices('+i+')">'+icon('trash-2')+'</button></div>').join('')
+}
+function resizeChoices(index){
+ const values=$$('#choiceRows textarea').map(x=>x.value)
+ if(index<0){
+  if(values.length>=8)return say('最多 8 个选项')
+  values.push('')
+ }else{
+  if(values.length<=2)return say('至少保留两个选项')
+  if(index<values.length-1){
+   const ans=$('#customAns')||$('#ans')
+   if(ans.value&&!confirm('后面的字母将前移，请重新填写标准答案。'))return
+   ans.value=''
+  }
+  values.splice(index,1)
+ }
+ $('#choiceRows').innerHTML=choiceRows(values)
+ $('#choiceRows').dataset.changed='1'
+ paint()
+}
+function choiceData(){
+ const box=$('#choiceRows')
+ if(!box)return {}
+ const stem=$('#choiceStem')
+ const type=($('#choiceKind')||$('#kind'))?.value
+ if(type&&!S.types.slice(0,2).includes(type))return {}
+ if(!box.dataset.changed&&!$('#choiceKind')&&[stem,...$$('#choiceRows textarea')].every(x=>x.value===x.defaultValue))return {}
+ return {stem:stem.value,choices:$$('#choiceRows textarea').map(x=>x.value),...(type?{type}:{type:current.q.type})}
+}
+async function undoQuestion(id){
+ if(!confirm('恢复到上次修改前的题目和答案？'))return
+ await api('undo-edit',{id})
+ modal.close()
+ await render(true)
+ say('已撤销上次修改')
+}
+async function showDuplicates(){
+ const {groups,merged}=await api('duplicates',{b:bid,subject:filter.subject})
+ pop('重复题对照','<p>按同一学科、题型、题干与选项检查。合并后新练习只用所选版本，其他版本的原件、标记和历史记录仍保留。</p>'+
+ (groups.map(g=>'<section><pre>'+esc(g[0].body)+'</pre>'+g.map(x=>'<div class="list"><div class="grow">'+tiny(esc(file(x.f).name)+' · 第 '+x.page+' 页')+'<pre>'+esc(x.answer)+'</pre></div>'+button('保留此题','mergeCopies('+x.id+',['+g.map(i=>i.id).join(',')+'])')+'</div>').join('')+'</section>').join('')||tiny('当前范围没有重复题'))+
+ (merged.length?'<h3>已合并 · 全题库</h3>'+merged.map(x=>'<div class="list"><div class="grow excerpt">'+esc(question(x.kept)?.body)+'</div>'+link('恢复副本 '+x.q,'restoreCopy('+x.q+')')+'</div>').join(''):''),true)
+}
+async function mergeCopies(keep,ids){
+ if(!confirm('保留这个版本，合并其余副本？可以在重复题对照中恢复。'))return
+ await api('merge',{b:bid,keep,ids})
+ modal.close();await render(true);await showDuplicates()
+}
+async function restoreCopy(id){
+ await api('unmerge',{id})
+ modal.close();await render(true);await showDuplicates()
+}

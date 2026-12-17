@@ -1,7 +1,7 @@
 import re,unicodedata
 import engine
 from engine import TYPES
-from extract import options,selection_letters,truth_value
+from extract import question_options,selection_letters,truth_value
 
 def normalize(s):
     return re.sub(r'[\s，,、；;。！？!?“”"‘’：:（）()]','',unicodedata.normalize('NFKC',s)).rstrip('.')
@@ -62,7 +62,7 @@ def grade(q,user,pics=()):
         return neutral("图形需对照原图自评")
     if not ans:return neutral("暂无标准答案")
     if ty<2:
-        opts=options(q['body'])
+        opts=question_options(q)
         ref=choice_key(ans,opts)
         if not re.fullmatch('[A-H]+',ref) or (ty==0 and len(ref)!=1):return neutral("答案格式需核对")
         if not set(ref)<=set(a for a,b in opts):return neutral("选项不完整，请核对")

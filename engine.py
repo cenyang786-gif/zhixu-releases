@@ -263,9 +263,9 @@ def generate_from_points(items,subject=''):
     rows=obj.get('questions')
     return rows if isinstance(rows,list) else []
 
-def generate_from_notes(text,chapter='',subject='',max_count=5):
+def generate_from_notes(text,chapter='',subject='',max_count=5,expected=''):
     task=load_prompt('generation/notes',max_count=max_count)
-    payload=dict(学科=subject,章节=chapter,原文=text)
+    payload=dict(学科=subject,章节=chapter,期望题型=expected,原文=text)
     obj=ask(task,json.dumps(payload,ensure_ascii=False),budget=4096)
     rows=obj.get('questions')
     return rows if isinstance(rows,list) else []

@@ -206,6 +206,69 @@ def disclosed(c,q):
         result['image']='/answer-image/'+src['image']
     elif src and src.get('crop'):result['image']=crop_image(c,src['file'],src['page'],src['crop'])
     return result
+
+def remember_edit(c,row):
+    data=load(row['data'])
+    image=(data.get('source') or {}).get('image')
+    if image:data['_undo_image']=answer_image_data_uri(image)
+    c.execute('insert or replace into last_edit values(?,?)',(row['id'],dump(data)))
+
+def update_options(q,d):
+    if q.get('type') not in TYPES[:2]:
+        q.pop('edited_options',None)
+        q.pop('edited_stem',None)
+        return
+    if 'choices' in d:
+        values=d['choices']
+        check(isinstance(values,list) and 2<=len(values)<=8 and all(isinstance(v,str) and 0<len(v.strip())<=10000 for v in values),'请填写 2 到 8 个非空选项')
+        values=[v.strip() for v in values]
+        check(len(set(values))==len(values),'选项重复，请核对')
+        stem=d.get('stem')
+        check(isinstance(stem,str) and (stem.strip() or q.get('crop')),'请填写题干')
+        check(d.get('type') in TYPES[:2],'请选择单选或多选')
+        q.update(edited_options=values,edited_stem=stem.strip(),type=d['type'])
+    if d.get('answer','').strip() and ('choices' in d or 'edited_options' in q):
+        opts=extract.question_options(q)
+        key=grade.choice_key(d['answer'],opts)
+        check(key and set(key)<={k for k,_ in opts},'标准答案须与当前选项对应，请核对答案字母')
+        check((q['type']==TYPES[0])==(len(key)==1) or '不定项' in q['body'],'单选请填一个字母，多选请填多个字母')
+
+def duplicate_groups(c,b,subject):
+    groups=defaultdict(list)
+    for r in allrows(c,"select q.*,coalesce(nullif(subject_override,''),f.subject) as subject from questions q join files f on f.id=q.f where q.b=? and q.id not in (select q from merged)",b):
+        if subject and r['subject']!=subject:continue
+        q=load(r['data'])
+        body=extract.display_body(q)
+        normalized=re.sub(r'\s+','',knowledge.strip_num(body))
+        if not normalized or q.get('crop'):continue
+        groups[(r['subject'],q['type'],normalized)].append(dict(id=r['id'],f=r['f'],page=q['page'],answer=q.get('answer') or q.get('status'),body=body))
+    return [g for g in groups.values() if len(g)>1]
+
+@app.get('/export/<int:b>')
+def export_questions(b):
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+    out=io.BytesIO()
+    book=Workbook(write_only=True)
+    sheet=book.create_sheet('纠错题库')
+    sheet.append(['题号','题型','题干',*'ABCDEFGH','答案','解析','学科','章节','知识点','状态'])
+    with db() as c:
+        items=listing(c,b)
+        for item in items:
+            if request.args.get('subject') and item['subject']!=request.args['subject']:continue
+            q=load(get(c,'questions',item['id'])['data'])
+            stem,opts=extract.option_fields(q) if q['type'] in TYPES[:2] else (q['body'],[])
+            values=[str(item['id']),q['type'],knowledge.strip_num(stem),*(opts+['']*8)[:8],q.get('answer'),q.get('analysis'),item['subject'],q.get('chapter'),q.get('topic'),q.get('status')]
+            row=[]
+            for value in values:
+                cell=WriteOnlyCell(sheet,value=str(value or ''))
+                cell.data_type='s'
+                row.append(cell)
+            sheet.append(row)
+    book.save(out)
+    out.seek(0)
+    return send_file(out,as_attachment=True,download_name='纠错题库.xlsx')
+
 def verify(c,d):
     f=get(c,'files',d['f'])
     b=f['b']
@@ -234,7 +297,12 @@ def verify(c,d):
             pages=allrows(c,'select txt from pages where f=? and p>=? order by p',file,p)
             raw='\n'.join(r['txt'] for r in pages)
             check(pages and 0<=raw.find(txt)<len(pages[0]['txt']),'文字必须逐字取自所选原文页，请在原文中选取')
+    if i:remember_edit(c,row)
+    if q.get('body')!=d.get('body'):
+        q.pop('edited_options',None)
+        q.pop('edited_stem',None)
     for k in ['page','num','body','type','chapter','topic','crop']:q[k]=d.get(k)
+    update_options(q,d)
     check(q['body'].strip() or q['crop'],'请选取原题')
     if q['crop']:crop_image(c,f['id'],q['page'],q['crop'])
     if d.get('acrop'):crop_image(c,d['af'],d['ap'],d['acrop'])
@@ -255,6 +323,8 @@ def verify(c,d):
 def edit_answer(c,d):
     row=get(c,'questions',d['id'])
     q=load(row['data'])
+    remember_edit(c,row)
+    update_options(q,d)
     old_src=q.get('source') or {}
     old_img=old_src.get('image')
     img_name=save_answer_image(d['aimage_data']) if d.get('aimage_data') else (d.get('aimage') if d.get('aimage') and IMG_NAME.fullmatch(str(d.get('aimage'))) else None)
@@ -478,7 +548,7 @@ def session(d):
         rec=get(c,'questions',i['q'])
         data['subject']=rec['subject_override'] or get(c,'files',rec['f'])['subject']
         if q.get('crop'):data['image']=crop_image(c,q['file'],q['page'],q['crop'])
-        data.update(id=i['q'],fav=rec['fav'],focus=rec['focus'],master=rec['master'],streak=rec['streak'],options=extract.options(q['body']),blanks=grade.blanks(q['body']))
+        data.update(id=i['q'],fav=rec['fav'],focus=rec['focus'],master=rec['master'],streak=rec['streak'],options=extract.question_options(q),stem=extract.option_fields(q)[0] if q['type'] in TYPES[:2] else q['body'],blanks=grade.blanks(q['body']))
         nav=allrows(c,"""select n,seen,marked,result is not null as answered,
           case when ? then json_extract(result,'$.score') end as score,
           exists(select 1 from json_each(draft) where value is not null and value!='') as filled
@@ -491,7 +561,7 @@ def session(d):
             # An answer may have been edited or unconfirmed since this list was saved.
             ref=disclosed(c,q) if has_memory_answer(q) else None
             if ref and q['type'] in TYPES[:2]:
-                ref['letters']=extract.selection_letters(ref['answer'])
+                ref['letters']=grade.choice_key(ref['answer'],extract.question_options(q))
         else:
             ref=result or (disclosed(c,q) if i['shown'] and not exam else None)
         return dict(run=run,q=data,nav=nav,value=load(i['draft']),result=result,ref=ref,now=now())
@@ -561,6 +631,9 @@ def api(op):
             q=load(get(c,'questions',d['id'])['data'])
         return engine.suggest(q)
     if op=='session':return session(d)
+    if op=='repair':
+        with locks[('repair',d['f'])]:
+            return repair_questions(d['f'])
     with db(op not in ['state','page','report','history','detail']) as c:
         if op=='state':
             return dict(banks=allrows(c,'select * from banks order by id desc'),
@@ -626,8 +699,56 @@ def api(op):
             pg=page(c,d['f'],d['p'])
             pg['visual']=(ROOT/get(c,'files',d['f'])['path']).suffix in ['.jpg','.png','.jpeg'] or (ROOT/get(c,'files',d['f'])['path']).with_suffix('.pdf').exists()
             return pg
-        if op=='report':return load(get(c,'files',d['f'])['report'])
-        if op=='detail':return load(get(c,'questions',d['id'])['data'])
+        if op=='report':
+            f=get(c,'files',d['f'])
+            report=load(f['report'])
+            if f['state'] in ('待核对','已核对'):report['health']=inspect_questions(c,f)[0]
+            return report
+        if op=='detail':
+            q=load(get(c,'questions',d['id'])['data'])
+            q['canUndo']=bool(c.execute('select 1 from last_edit where q=?',(d['id'],)).fetchone())
+            if q['type'] in TYPES[:2]:q['stem'],q['choices']=extract.option_fields(q)
+            return q
+        if op=='undo-edit':
+            i=d['id']
+            row=c.execute('select data from last_edit where q=?',(i,)).fetchone()
+            check(row,'没有可撤销的修改')
+            q=load(row[0])
+            src=q.get('source') or {}
+            if src:check(c.execute('select 1 from files where id=?',(src['file'],)).fetchone(),'原答案文件已移除')
+            image=q.pop('_undo_image',None)
+            if image and not answer_image_data_uri(src['image']):src['image']=save_answer_image(image)
+            setq(c,i,q)
+            refresh_results(c,i,q,corrected=True)
+            c.execute('delete from last_edit where q=?',(i,))
+            c.execute("update files set state='待核对',checked=0 where id=?",(q['file'],))
+            return {}
+        if op=='duplicates':
+            return dict(groups=duplicate_groups(c,d['b'],d.get('subject')),merged=allrows(c,'select q,kept from merged join questions on q=id where b=?',d['b']))
+        if op=='merge':
+            keep=d['keep']
+            group=next((g for g in duplicate_groups(c,d['b'],None) if any(x['id']==keep for x in g)),[])
+            check(group and sorted(x['id'] for x in group)==sorted(d['ids']),'题目已变化，请重新检查')
+            for x in group:
+                if x['id']==keep:continue
+                c.execute('update merged set kept=? where kept=?',(keep,x['id']))
+                c.execute('insert into merged values(?,?)',(x['id'],keep))
+            return {}
+        if op=='unmerge':
+            c.execute('delete from merged where q=?',(d['id'],))
+            return {}
+        if op=='cause':
+            r,n,cause=d['r'],d['n'],d['cause']
+            check(cause in ('自己做错','识别有误','标准答案有误'))
+            row=c.execute('select q,result from items where r=? and n=?',(r,n)).fetchone()
+            check(row and row[1])
+            result=load(row[1])
+            score=result.get('original_score',result.get('score'))
+            check(score is not None and score<100)
+            result.update(cause=cause,original_score=score,score=score if cause=='自己做错' else None)
+            c.execute('update items set result=? where r=? and n=?',(dump(result),r,n))
+            recompute_question_stats(c,row[0])
+            return {}
         if op=='verify':return verify(c,d)
         if op=='edit-answer':return edit_answer(c,d)
         if op=='dismiss':

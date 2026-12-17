@@ -3,7 +3,7 @@ import re, traceback
 import engine, extract, grade
 from engine import TYPES
 
-GEN_TYPES = {TYPES[0], TYPES[1], TYPES[2], TYPES[3], TYPES[5]}
+GEN_TYPES = set(TYPES[:-1])
 PROMPT_START = re.compile(
     r'^(?:请|试|简述|试述|简答|解释|名词解释|计算|求解|画出|画图|绘制|作图|论述|试论|分析|编程|编写|写出|对比|比较|列举|说明|阐述|设计|什么是|为什么|如何|怎样|哪些)'
 )
@@ -23,6 +23,7 @@ def is_knowledge_statement(q):
     body = (q.get('body') or '').strip()
     if not body or extract.options(body) or re.search(r'_{2,}|＿{2,}|[（(]\s*[)）]', body):
         return False
+    if q.get('knowledge_point'):return True
     clean = strip_num(body)
     if len(clean) < 8:
         return False
@@ -31,27 +32,27 @@ def is_knowledge_statement(q):
     return True
 
 
-def validate_generated(item, fallback_knowledge=''):
+def validate_generated(item, fallback_knowledge='', expected='', anchors=()):
     if not isinstance(item, dict):
         return None
     ty = item.get('type')
-    if ty not in GEN_TYPES:
+    if ty not in GEN_TYPES or (expected and ty!=expected):
         return None
     body = str(item.get('body') or '').strip()
     ans = str(item.get('answer') or '').strip()
     if not body or not ans:
         return None
-    if ty == TYPES[0]:
+    declared = extract.declared_type(body)
+    if (declared and declared!=ty) or extract.ANS.search(body):return None
+    if ty in TYPES[:2]:
         opts = extract.options(body)
-        letters = re.sub(r'[^A-H]', '', ans.upper())
-        if len(opts) < 2 or len(letters) != 1 or letters not in {o[0] for o in opts}:
-            return None
-        ans = letters
-    elif ty == TYPES[1]:
-        opts = extract.options(body)
-        letters = ''.join(sorted(set(re.sub(r'[^A-H]', '', ans.upper()))))
-        if len(opts) < 2 or len(letters) < 2 or not set(letters) <= {o[0] for o in opts}:
-            return None
+        letters = extract.selection_letters(ans)
+        if (not extract.option_sequence_valid(body) or len(opts)!=4 or not letters or
+                (ty==TYPES[0]) != (len(letters)==1) or not set(letters) <= {o[0] for o in opts}
+                or extract.stem_marks(body)):return None
+        _,values=extract.option_fields({'body':body})
+        if len(set(map(grade.normalize,values)))!=len(values):return None
+        if anchors and {grade.normalize(a) for a in anchors}!={grade.normalize(values[ord(k)-65]) for k in letters}:return None
         ans = letters
     elif ty == TYPES[2]:
         body = re.sub(r'\s*[（(]\s*(?:正确|错误|对|错|√|×|✓|✗)\s*[）)]\s*$', '', body)
@@ -85,7 +86,7 @@ def validate_generated(item, fallback_knowledge=''):
 
 def build_note_chunks(pages, max_chars=1400, max_chunks=12):
     chunks = []
-    chapter = ''
+    chapter = expected = ''
     buf = []
     size = 0
     start_page = 1
@@ -93,19 +94,29 @@ def build_note_chunks(pages, max_chars=1400, max_chunks=12):
     def flush():
         nonlocal buf, size
         text = '\n'.join(buf).strip()
-        if len(re.sub(r'\s+', '', text)) >= 40:
-            chunks.append((start_page, chapter, text))
+        if len(re.sub(r'\s+', '', text)) >= (6 if expected else 40):
+            chunks.append((start_page, chapter, text, expected))
         buf = []
         size = 0
 
-    for p, (text, _) in enumerate(pages, 1):
-        for raw in text.splitlines():
+    for p, (text, mode) in enumerate(pages, 1):
+        if mode.startswith('工作表 '):
+            flush()
+            expected=extract.heading_type(mode[4:])
+        for raw in extract.clean_page(text,p,mode).splitlines():
             s = raw.strip()
             if not s:
                 continue
+            heading=extract.heading_type(s)
+            tag=extract.declared_type(s)
+            if heading or tag:
+                flush()
+                expected=heading or tag
+                if heading:continue
             if extract.CHAP.match(s) and len(s) < 40:
                 if buf:
                     flush()
+                expected=''
                 chapter = s
                 start_page = p
                 continue
@@ -140,26 +151,35 @@ def enrich_questions(qs, pages, fid, subject='', progress=lambda *_: None):
             items = []
             for local_id, qi in enumerate(batch_idx):
                 q = qs[qi]
-                pref = q['type'] if q.get('type') in (TYPES[0], TYPES[2], TYPES[3], TYPES[5]) else ''
-                items.append(dict(id=local_id, chapter=q.get('chapter', ''), 期望题型=pref, 原文知识点=strip_num(q['body'])))
+                pref = q.get('declared') or (q.get('type') if q.get('type') in GEN_TYPES else '')
+                items.append(dict(id=local_id, chapter=q.get('chapter', ''), 期望题型=pref, 原文知识点=strip_num(q['body']),原文正确选项=q.get('anchor',[])))
             try:
                 rows = engine.generate_from_points(items, subject=subject)
             except Exception as e:
                 traceback.print_exc()
                 issues.append([qs[batch_idx[0]]['page'], f'知识点出题失败 · {e}'])
                 continue
-            by_id = {}
-            for row in rows:
-                if isinstance(row, dict) and type(row.get('id')) is int:
-                    by_id[row['id']] = row
+            def validated(rows, pending):
+                results={}
+                for item in pending:
+                    local_id=item['id']
+                    found=[r for r in rows if isinstance(r,dict) and type(r.get('id')) is int and r['id']==local_id]
+                    if len(found)!=1:continue
+                    gen=validate_generated(found[0],item['原文知识点'],item['期望题型'],item['原文正确选项'])
+                    if gen:results[local_id]=gen
+                return results
+            valid=validated(rows,items)
+            retry=[it for it in items if it['id'] not in valid and it['期望题型']]
+            if retry:
+                try:valid.update(validated(engine.generate_from_points(retry,subject=subject),retry))
+                except Exception:pass
             for local_id, qi in enumerate(batch_idx):
-                row = by_id.get(local_id)
-                if not row:
-                    continue
-                q = qs[qi]
-                orig = strip_num(q['body'])
-                gen = validate_generated(row, fallback_knowledge=orig)
+                q=qs[qi]
+                orig=strip_num(q['body'])
+                gen=valid.get(local_id)
                 if not gen:
+                    q['review']=True
+                    issues.append([q['page'],'知识点题型、选项或答案未通过校验，已保留原文 · '+orig[:38]])
                     continue
                 q['body'] = gen['body']
                 q['type'] = gen['type']
@@ -183,17 +203,18 @@ def enrich_questions(qs, pages, fid, subject='', progress=lambda *_: None):
     # Case 2: Pure knowledge-notes document where no questions were extracted at all.
     if not qs:
         chunks = build_note_chunks(pages)
-        for idx, (page, chapter, text) in enumerate(chunks, 1):
+        for idx, (page, chapter, text, expected) in enumerate(chunks, 1):
             progress(f'知识点出题 · 第 {idx} / {len(chunks)} 段')
             try:
-                rows = engine.generate_from_notes(text, chapter=chapter, subject=subject, max_count=5)
+                rows = engine.generate_from_notes(text, chapter=chapter, subject=subject, max_count=5,expected=expected)
             except Exception as e:
                 traceback.print_exc()
                 issues.append([page, f'知识点出题失败 · {e}'])
                 continue
             for row in rows:
-                gen = validate_generated(row, fallback_knowledge=text[:200])
-                if not gen:
+                gen = validate_generated(row, fallback_knowledge=text[:200],expected=expected)
+                if not gen or gen['knowledge'] not in text:
+                    issues.append([page,'生成题未通过题型或原文校验，已跳过'])
                     continue
                 cand = dict(
                     num='',

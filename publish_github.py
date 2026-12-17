@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后退出并重启即可。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n- 单题反馈改用绿色对勾和红色叉号突出对错，答题页和作答历史不再显示单题分数。\n- 部分正确和暂未判定单独提示。保留逐空核对、答案解析、正确率、错题统计和模拟考试总分。'
+    notes+='\n\n- 改进 Word、PDF、演示文稿、电子表格、文本与扫描题的题型、页码、选项和答案识别。\n- 导入报告新增体检与异常题重识别。保留手动修改，知识点出题和扫描复核可能使用已连接的云端 AI。\n- 支持修改选项、撤销上次修改、原文对照、练习错因、重复题对照和 Excel 文字导出。新版首次打开时自动备份已有学习数据库。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes
