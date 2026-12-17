@@ -74,7 +74,13 @@ def sources(repo):
 
 def lookup(repo,source,cfg):
     if source=='Gitee':
-        release=json.loads(read_url('https://gitee.com/api/v5/repos/'+GITEE+'/releases/latest',262144))
+        import requests
+        try:release=json.loads(read_url('https://gitee.com/api/v5/repos/'+GITEE+'/releases/latest',262144))
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code not in (403,429):raise
+            prefix='https://gitee.com/'+GITEE+'/releases/download/latest/'
+            raw=read_url(prefix+'update.json',16384)
+            return raw,verify(raw,cfg),prefix
         tag=release['tag_name']
         version(tag.removeprefix('v'))
         prefix='https://gitee.com/'+GITEE+'/releases/download/'+tag+'/'
@@ -110,13 +116,14 @@ def get_release(repo,cfg,wanted=None):
 
 def state():
     cfg=config()
-    return dict(version=cfg['version'],repo=cfg['repo'],gitee=GITEE if cfg['repo']==GITHUB else '',pending=(ROOT/PENDING).is_dir(),
+    return dict(desktop=desktop_mode(),version=cfg['version'],repo=cfg['repo'],gitee=GITEE if cfg['repo']==GITHUB else '',pending=(ROOT/PENDING).is_dir(),
                 message=globals().get('notice',''))
 
 def request_update(data):
     with LOCK:
         action=data.get('action')
         if action=='state':return state()
+        if action=='restart':return restart_desktop()
         cfg=config()
         if (ROOT/PENDING).exists():return state()
         if action not in ('check','download'):raise ValueError('未知更新操作')
@@ -152,10 +159,7 @@ def apply_pending():
     if not pending.is_dir():return
     try:
         cfg=config()
-        info=verify((pending/'manifest').read_bytes(),cfg)
-        if info['runtime']!=cfg['runtime'] or version(info['version'])<=version(cfg['version']):
-            raise ValueError('更新版本不适用')
-        files=validate(info,(pending/'patch').read_bytes())
+        info,files=checked_patch(cfg)
         cfg['version']=info['version']
         files[CONFIG]=json.dumps(cfg).encode()
         with tempfile.TemporaryDirectory(dir=ROOT) as temp:
@@ -186,3 +190,67 @@ def apply_pending():
     finally:
         for name in ('manifest','patch'):(pending/name).unlink(missing_ok=True)
         pending.rmdir()
+
+def desktop_mode():
+    return os.name=='nt' and os.environ.get('STUDY_WINDOW')=='1' and (ROOT/'知序刷题.exe').is_file()
+
+def checked_patch(cfg):
+    pending=ROOT/PENDING
+    if not pending.is_dir():raise ValueError('请先下载更新。')
+    info=verify((pending/'manifest').read_bytes(),cfg)
+    if info['runtime']!=cfg['runtime'] or version(info['version'])<=version(cfg['version']):
+        raise ValueError('更新版本不适用')
+    return info,validate(info,(pending/'patch').read_bytes())
+
+_restarting=False
+
+def restart_desktop():
+    """Support installed launchers which predate the restart button."""
+    global _restarting
+    import subprocess,sys
+    if not desktop_mode():raise ValueError('请退出服务后重新打开桌面版。')
+    if _restarting:raise ValueError('正在重启，请稍候。')
+    checked_patch(config())
+    try:
+        import win32gui,win32process,win32con,win32event
+        parent=os.getppid()
+        windows=[]
+        def collect(hwnd,_):
+            if win32gui.IsWindowVisible(hwnd) and win32process.GetWindowThreadProcessId(hwnd)[1]==parent and win32gui.GetWindowText(hwnd)=='知序刷题':
+                windows.append(hwnd)
+            return True
+        win32gui.EnumWindows(collect,None)
+        if len(windows)!=1:raise ValueError('无法确认知序主窗口，请手动重启。')
+        # A helper holds handles to both original processes before close is posted.
+        # No process is terminated and the helper has no user-provided executable.
+        import uuid
+        name='Local\\Zhixu-Restart-'+uuid.uuid4().hex
+        ready=win32event.CreateEvent(None,True,False,name)
+        proc=subprocess.Popen([sys.executable,'-s','-B',str(ROOT/'updates.py'),'--reopen',str(parent),name],
+            cwd=ROOT,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW)
+        if win32event.WaitForSingleObject(ready,5000)!=win32event.WAIT_OBJECT_0:
+            raise ValueError('未能准备自动重启，请手动关闭再打开。')
+        _restarting=True
+        win32gui.PostMessage(windows[0],win32con.WM_CLOSE,0,0)
+        return dict(restarting=True)
+    except ValueError:raise
+    except Exception as e:
+        _restarting=False
+        raise ValueError('自动重启未完成，请手动关闭再打开。') from e
+
+def wait_and_reopen(parent,name):
+    import subprocess,win32api,win32con,win32event,win32process
+    if not desktop_mode() or not re.fullmatch(r'Local\\Zhixu-Restart-[0-9a-f]{32}',name):return
+    host=win32api.OpenProcess(win32con.SYNCHRONIZE|0x1000,False,parent)
+    worker=win32api.OpenProcess(win32con.SYNCHRONIZE,False,os.getppid())
+    exe=ROOT/'知序刷题.exe'
+    if not exe.samefile(win32process.GetModuleFileNameEx(host,0)):return
+    ready=win32event.OpenEvent(2,False,name)
+    win32event.SetEvent(ready)
+    if win32event.WaitForMultipleObjects([host,worker],True,60000)!=win32event.WAIT_OBJECT_0:return
+    subprocess.Popen([str(exe)],cwd=ROOT)
+
+if __name__=='__main__':
+    import sys
+    if len(sys.argv)==4 and sys.argv[1]=='--reopen':wait_and_reopen(int(sys.argv[2]),sys.argv[3])

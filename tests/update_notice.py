@@ -24,6 +24,9 @@ with tempfile.TemporaryDirectory() as folder:
         request=route.request.post_data_json
         action=request['action']
         calls.append(action)
+        if action=='restart':
+            assert state['pending']
+            return route.fulfill(json={'restarting':True})
         if action=='check':
             if not online:return route.fulfill(status=400,json=dict(error='网络不可用'))
             return route.fulfill(json=dict(**state,newer=True,source='Gitee',latest='1.3.5',size=185000,full=False,fullUrl='https://example.invalid/'))
@@ -66,6 +69,15 @@ with tempfile.TemporaryDirectory() as folder:
         assert calls.count('download')==1
         box.get_by_text('知道了').click()
         expect(box).to_have_count(0)
+        state['desktop']=True
+        page.reload()
+        expect(box.get_by_text('立即重启')).to_be_visible()
+        box.get_by_text('稍后重启').click()
+        page.set_viewport_size(dict(width=1300,height=880))
+        page.get_by_role('button',name='设置',exact=True).click()
+        page.locator('#updateBox').get_by_role('button',name='立即重启',exact=True).click()
+        page.wait_for_timeout(250)
+        assert calls.count('restart')==1
         state['pending']=False
         online=False
         page.reload()

@@ -580,12 +580,33 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.12'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.13'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')
 }
 let availableUpdate=null,noticeDismissed=false,updateDownload=null,manualCheck=false
+let restarting=false
+async function restartUpdate(btn){
+ if(restarting)return
+ if(modal.open||importDraft||busy)return say('请先保存并关闭编辑窗口，等待当前操作完成。')
+ restarting=true
+ btn.disabled=true
+ btn.textContent='正在重启…'
+ try{
+  clearTimeout(autoSave)
+  if(route==='practice')cache()
+  await saving
+  await api('update',{action:'restart'})
+  setTimeout(()=>{restarting=false;btn.disabled=false;btn.textContent='立即重启';say('如未重启，请手动关闭并重新打开知序。')},12000)
+ }catch(e){
+  restarting=false
+  btn.disabled=false
+  btn.textContent='立即重启'
+  say(e.message||'请手动重启知序')
+ }
+}
+function restartButton(){return primary('立即重启','restartUpdate(this)','refresh-cw')}
 function showUpdateNotice(error=''){
  const u=availableUpdate
  document.body.classList.toggle('hasUpdate',!!u)
@@ -602,12 +623,12 @@ function showUpdateNotice(error=''){
   document.body.appendChild(box)
  }
  const heading=u.pending?'更新已就绪':'发现新版本 '+esc(u.latest)
- const message=u.pending?'保存作答，退出所有知序窗口并重新打开，即可完成更新。':
+ const message=u.pending?(u.desktop?'下载和校验完成，重启后自动安装。':'保存作答，退出所有知序窗口并重新打开，即可完成更新。'):
    u.full?'本次需要下载完整版，请在设置中查看升级说明。':
    '更新包约 '+Math.ceil(u.size/1024)+' KB，重启后生效。题库和学习记录会保留。'
  box.innerHTML='<div class="row">'+badge(u.pending?'circle-check-big':'download',u.pending?'green':'blue')+
   '<div class="grow"><h2>'+heading+'</h2>'+tiny(esc(error)||message)+'</div></div>'+
-  '<div class="row noticeActions">'+(u.pending?primary('知道了','dismissUpdate()'):
+  '<div class="row noticeActions">'+(u.pending?(u.desktop?button('稍后重启','dismissUpdate()','','plain')+restartButton():primary('知道了','dismissUpdate()')):
   button('稍后提醒','dismissUpdate()','','plain')+(u.full?primary('查看更新',"go('settings')"):
    updateDownload?'<button disabled>正在下载并校验…</button>':primary(error?'重试下载':'下载更新','downloadFromNotice()','download')))+'</div>'
  paint()
@@ -667,7 +688,8 @@ async function updatePanel(action,version){
    controls='<input id="updateRepo" aria-label="GitHub 仓库地址" placeholder="用户名/仓库名" style="max-width:340px">'+controls
   }else if(r.pending){
    message='更新已下载并通过校验。请保存作答，退出所有知序窗口并重新打开，更新将在启动时安装。'
-   controls=tag('重启后生效','green')
+   if(r.desktop)message='更新已下载并通过校验。点击立即重启，知序会关闭当前窗口、安装更新并自动重新打开。也可以稍后再重启。'
+   controls=tag('重启后生效','green')+(r.desktop?restartButton():'')
   }else if(r.newer){
    message='发现新版本 '+r.latest+(r.full?'，运行环境已变化，请下载完整包覆盖升级。':'，更新包约 '+Math.ceil(r.size/1024)+' KB。')
    controls=r.full?linkToFull:primary('下载更新',"updatePanel('download','"+r.latest+"')",'download')

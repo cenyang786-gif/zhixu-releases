@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后退出并重启即可。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n- 改进 Word、PDF、演示文稿、电子表格、文本与扫描题的题型、页码、选项和答案识别。\n- 导入报告新增体检与异常题重识别。保留手动修改，知识点出题和扫描复核可能使用已连接的云端 AI。\n- 支持修改选项、撤销上次修改、原文对照、练习错因、重复题对照和 Excel 文字导出。新版首次打开时自动备份已有学习数据库。'
+    notes+='\n\n- 桌面版的在线更新下载并校验完成后，可选择立即重启或稍后重启。导入、模拟考试期间会提示先完成操作。\n- Gitee 版本接口受限时可直接查询签名更新清单。旧版升级到本版仍需手动退出再打开一次。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes

@@ -621,6 +621,10 @@ def api(op):
         return dict(theme=theme,nav=nav)
     if op=='update':
         import updates
+        if d.get('action')=='restart':
+            with db() as c:
+                check(not c.execute("select 1 from files where state not in ('待核对','已核对','解析失败') limit 1").fetchone(),'正在导入资料，请完成后再重启。')
+                check(not c.execute('select 1 from runs where done=0 and deadline>0 limit 1').fetchone(),'模拟考试还在进行，请交卷后再重启。')
         return updates.request_update(d)
     if op=='subject-preview':
         with db() as c:known=subject_names(c,d.get('b'))
