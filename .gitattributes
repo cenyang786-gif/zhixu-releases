@@ -1,0 +1,4 @@
+desktop/Program.cs text eol=crlf
+launch.py text eol=crlf
+requirements.txt text eol=crlf
+*.cmd text eol=crlf

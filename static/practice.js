@@ -1,0 +1,397 @@
+const modes=['顺序全量','随机全量','错题优先全量','按条件练习','未做题目','错题重做','历史错题','收藏题目','不熟悉','重点复习','智能复习','模拟考试']
+let current,saving=Promise.resolve(),busy=false,autoSave
+function setup(id=0,mode=modes[0],subject=filter.subject){
+ if(!S.banks.length)return upload()
+ if(!id&&subject)id=pool().find(q=>q.subject===subject)?.b
+ pop('开始练习',field('选择题库',names('bank',S.banks,id,'','setupSubjects()'))+'<div id="subjectSetup"></div>'+field('练习模式',sel('mode',modes,mode,'','rangeFields()'))+'<div id="ranges"></div><div class="actions">'+primary('开始','startRun()','play')+'</div>')
+ setupSubjects(subject)
+}
+function rangeFields(){
+ const b=Number($('#bank').value),subject=$('#runSubject').value,qs=scopedQuestions(pool(b),subject),mode=$('#mode').value,exam=mode=='模拟考试'
+ if(!subject){
+  $('#ranges').innerHTML=tiny(qs.length?'选择学科后可设置本轮题目范围。':'题库暂无题目')
+  return
+ }
+ $('#ranges').innerHTML=(mode.includes('全量')?'<p>本轮将包含「'+esc(subject==='*'?'全部学科':subject)+'」全部 '+qs.length+' 道题，新导入的题目在下一轮加入。</p>':
+ field('题型',sel('ty',unique(qs,'type'),filter.type,'全部题型'))+field('章节',sel('ch',unique(qs,'chapter'),filter.chapter,'全部章节'))+field('知识点',sel('tp',unique(qs,'topic'),filter.topic,'全部知识点'))+
+ (exam?'<div class="row">'+field('题量（留空为全部）',inp('amount','','number'))+field('时长（分钟）',inp('minutes',60,'number'))+'</div>':'')+
+ '<label class="row"><input type="checkbox" id="random" '+(exam?'checked':'')+'>随机排序</label>')+
+ (mode=='智能复习'?tiny('包括到期的已做题和重点题。错题立即到期，连续答对后逐步延长复习间隔。'):'')+
+ (S.files.some(f=>f.b==b&&!f.checked&&(subject=='*'||f.subject==subject||qs.some(q=>q.file===f.id)))?'<p class="warn">当前题库还有未核对的资料。请先核对原文，以免漏题或题干中含有答案。</p>':'')
+}
+async function startRun(){
+ const val=k=>$('#'+k)?.value
+ if(!val('runSubject'))return say('请先选择学科')
+ const r=await api('new',{b:Number(val('bank')),subject:val('runSubject'),mode:val('mode'),type:val('ty'),chapter:val('ch'),topic:val('tp'),random:$('#random')?.checked,count:val('amount'),minutes:val('minutes')})
+ go('practice/'+r.r)
+}
+async function practice(r){
+ const n=targetN;targetN=undefined
+ await saving
+ if(route!='practice')return
+ const data=await api('session',{r,n})
+ if(route=='practice'&&bid==r)draw(data)
+}
+function readValue(){
+ if($('#board'))return $('#board').dataset.used?$('#board').toDataURL():null
+ if($('#long'))return $('#long').value
+ if($('.blank'))return $$('.blank').map(el=>el.value)
+ return $$('input[name="pick"]:checked').map(el=>el.value).join('')
+}
+function cache(){
+ if(!current||current.run.done||current.result||busy||!$('#work'))return
+ const value=readValue(),r=current.run.id,n=current.run.pos
+ saving=saving.catch(()=>{}).then(()=>api('session',{r,n,op:'draft',value})).catch(e=>{say('草稿未保存 · '+e.message);throw e})
+}
+async function move(op,n){
+ if(busy||!current)return
+ if(current.run.done&&['submit','hide','reveal','end-practice'].includes(op))return
+ if(op==='end-practice'&&!confirm('结束本轮练习？未提交的答案会保留为草稿，不计分。可从学习记录中继续。'))return
+ clearTimeout(autoSave)
+ const r=current.run.id,here=current.run.pos
+ const value=readValue()
+ if(op=='finish'&&!confirm('确认交卷？提交后将无法继续修改。'))return
+ if(!current.result&&op!='submit'&&op!='end-practice')cache()
+ busy=true
+ $('#work').inert=true
+ const wait=setTimeout(()=>{if($('#wait'))$('#wait').textContent='正在批改，请稍候…'},500)
+ try{
+  await saving
+  const data=await api('session',{r,n:n??here,op,value})
+  if(route=='practice'&&bid==r){draw(data);if(n!=null||op==='end-practice'||op==='resume-practice')window.scrollTo(0,0)}
+ }finally{
+  busy=false;clearTimeout(wait)
+  if($('#work'))$('#work').inert=false
+  if($('#wait'))$('#wait').textContent=''
+ }
+}
+function inputArea(q,v,locked){
+ const ty=S.types.indexOf(q.type)
+ if(ty<=2&&(ty==2||q.options.length)){
+  const choices=ty==2?[['正确','正确'],['错误','错误']]:q.options
+  return choices.map(([a,t])=>'<label class="option"><input name="pick" type="'+(ty==1?'checkbox':'radio')+'" value="'+a+'" '+(String(v).includes(a)?'checked':'')+'><span>'+esc(t)+'</span></label>').join('')
+ }
+ if(ty==3)return Array.from({length:q.blanks},(_,i)=>'<input class="blank" value="'+esc(v?.[i])+'" placeholder="第 '+(i+1)+' 空">').join('')
+ if(ty==9)return board(locked)
+ return '<textarea spellcheck="false" id="long" class="'+(ty==10?'code':'')+'" rows="'+(ty>=6?12:6)+'" placeholder="'+(ty==10?'在这里输入代码，按 Tab 缩进':'请填写你的答案')+'">'+esc(v)+'</textarea>'
+}
+function feedback(ref,result){
+ let points=''
+ if(result?.points)for(const [k,v] of Object.entries(result.points))points+='<p>'+esc(k)+' · '+esc(Array.isArray(v)?v.join('、'):v)+'</p>'
+ const src=ref.source,score=result?.score,kp=ref.knowledge_source||current.q.knowledge_source
+ const closeBtn=!result&&!current.run.done&&!current.run.deadline?button('收起',"move('hide')",'x','plain'):''
+ const headRow=title=>closeBtn?'<div class="row between"><h3>'+title+'</h3>'+closeBtn+'</div>':'<h3>'+title+'</h3>'
+ const answerBlock=(ref.answer||ref.image)?
+  headRow(src?(ref.generated?'标准答案（知识点出题）':src.method=='自定义修改'?'自定义标准答案':'原文标准答案'):esc(ref.status))+(ref.answer?'<pre>'+esc(ref.answer)+'</pre>':'')+(ref.image?'<img class="original" title="点击放大查看" src="'+ref.image+'">':''):
+  headRow(link(esc(ref.status),'edit('+current.q.id+')','file-search'))+(ref.suggestions||[]).map(a=>'<pre>候选答案 · '+esc(a)+'</pre>').join('')+'<p>'+(ref.status=='答案待确认'?'已提取 '+(ref.candidates_count||1)+' 条候选答案，尚未在导入报告中确认。':'暂未匹配到本题答案，可对照原件补录答案或上传答案图片。')+' '+link('修改答案','openAnswerEditor()','pencil')+' '+link('导入报告',"go('report/"+current.q.file+"')",'file-search')+'</p>'
+ const kpBlock=(ref.generated||current.q.generated||kp)?
+  '<div class="kpSource"><h3>题目来源知识点</h3>'+(current.q.topic?'<p class="kpTitle">知识点：'+esc(current.q.topic)+'</p>':'')+(kp?'<pre>'+esc(kp)+'</pre>':'')+'</div>':''
+ return '<div class="feedback '+(score==null?'':score==100?'good':'bad')+'">'+
+ (result?'<h3>'+(score==null?'作答已记录':score==100?'回答正确 · 100 分':score==0?'回答错误 · 0 分':'部分正确 · '+score+' 分')+'</h3>'+tiny(esc(result.note))+
+ (result.checks?.map((ok,i)=>tag('第 '+(i+1)+' 空 '+(ok?'✓':'×'),ok?'green':'red')).join('')||'')+points:'')+
+ answerBlock+
+ (ref.analysis?'<h3>解析</h3><pre>'+esc(ref.analysis)+'</pre>':'')+
+ kpBlock+
+ (src?link(esc(file(src.file).name)+' · 第 '+src.page+' 页 · '+esc(src.method),'viewAnswerSource()','file-search'):'')+'</div>'
+}
+function viewAnswerSource(){const a=current.ref.source;source(a.file,a.page,current.ref.knowledge_source||a.answer)}
+function viewStem(){
+ const q=current.q
+ if(!current.ref)return pop('题目原文','<pre>'+esc(q.body)+'</pre>'+(q.image?'<img class="original" src="'+q.image+'">':'')+tiny(q.generated?'本题由原文知识点自动出题，来源知识点为「'+(q.topic||q.chapter||'当前页')+'」。主动查看答案或提交后可查看完整知识点原文。':'整页可能包含答案。主动查看答案或提交后可打开原件。'))
+ source(q.file,q.page,q.knowledge_source||q.body)
+}
+function examReport(nav){
+ const graded=nav.filter(i=>i.score!=null),wrong=graded.filter(i=>i.score<100),sum=rows=>rows.reduce((a,x)=>a+x.score,0)
+ const total=graded.length?Math.round(sum(graded)/graded.length)+' / 100':'暂无可评分题目'
+ return card('考试报告','<h2>'+total+'</h2><p>正确率 '+pct(graded.length-wrong.length,graded.length)+'　计分 '+graded.length+' 题　未评分 '+(nav.length-graded.length)+' 题</p>'+
+ unique(nav,'type').map(t=>{const items=graded.filter(i=>i.type==t);return tag(t+' '+(items.length?Math.round(sum(items)/items.length)+' 分':'未评分'))}).join('')+
+ '<p>薄弱知识点 / 章节 · '+esc(unique(wrong,'topic').join('、')||'暂无')+'</p><div class="row wrap">错题 '+(wrong.map(i=>link('第 '+(i.n+1)+' 题',"move('read',"+i.n+')')).join('')||'无')+'</div>'+tiny('各题等权，未评分题不计入总分。点击题号查看作答和原文答案。'))
+}
+function practiceReport(nav){
+ const submitted=nav.filter(i=>i.answered),graded=submitted.filter(i=>i.score!=null)
+ const wrong=graded.filter(i=>i.score<100),correct=graded.length-wrong.length,left=nav.length-submitted.length
+ return card('本轮练习报告',
+  '<div class="row wrap">'+tag('已提交 '+submitted.length+' / '+nav.length,'blue')+tag('正确 '+correct,'green')+
+  tag('未完全正确 '+wrong.length,wrong.length?'red':'')+tag('未评分 '+(submitted.length-graded.length))+tag('未提交 '+left)+'</div>'+
+  '<p>正确率 '+pct(correct,graded.length)+'　'+tiny('仅统计已评分题目，部分得分计入未完全正确。')+'</p>'+
+  (wrong.length?'<div class="row wrap">回看错题 '+wrong.map(i=>link('第 '+(i.n+1)+' 题',"move('read',"+i.n+')')).join('')+'</div>':'')+
+  (left?tiny('未提交的答案已保留，可在学习记录中继续本轮。'):''),
+  left?primary('继续本轮',"move('resume-practice')",'play'):'')
+}
+function typeSwitchBar(run,live){
+ if(live||collectionFor(run))return ''
+ const scopeQs=scopedQuestions(pool(run.b),run.subject)
+ const avail=S.types.filter(t=>scopeQs.some(q=>q.type==t))
+ if(avail.length<2)return ''
+ const active=run.mode.startsWith('专项 · ')?run.mode.slice(5):''
+ const label=run.subject&&run.subject!='*'?run.subject:'全部学科'
+ return '<div class="typeBar"><span class="typeBarLabel">'+esc(label)+' · 切换题型</span>'+
+  '<button class="typePill '+(active===''?'selected':'')+'" onclick="switchPracticeType(\'\')">全部题型 <b>'+scopeQs.length+'</b></button>'+
+  avail.map(t=>'<button class="typePill '+(active===t?'selected':'')+'" onclick="switchPracticeType(\''+esc(t)+'\')">'+esc(t)+' <b>'+scopeQs.filter(q=>q.type==t).length+'</b></button>').join('')+'</div>'
+}
+async function switchPracticeType(ty){
+ if(busy||!current)return
+ const run=current.run
+ const active=run.mode.startsWith('专项 · ')?run.mode.slice(5):''
+ if(ty===active)return
+ clearTimeout(autoSave)
+ if(!current.result)cache()
+ await saving
+ const subject=run.subject||(unique(pool(run.b),'subject').length===1?unique(pool(run.b),'subject')[0]:'*')
+ await openTypedRun(run.b,subject,ty)
+}
+async function openTypedRun(b,subject,ty){
+ const labels=unique(pool(b),'subject')
+ const resolved=subject||(labels.length===1?labels[0]:'*')
+ if(!resolved)return say('请先选择一门学科')
+ if(ty){
+  const mode='专项 · '+ty
+  const ongoing=S.runs.find(r=>r.b==b&&!r.done&&!r.deadline&&r.mode===mode&&(resolved==='*'?r.subject==='*'||labels.length===1:r.subject===resolved))
+  if(ongoing)return go('practice/'+ongoing.id)
+  const r=await api('new',{b,subject:resolved,mode,type:ty})
+  return go('practice/'+r.r)
+ }
+ const ongoing=S.runs.find(r=>r.b==b&&!r.done&&!r.deadline&&!r.mode.startsWith('专项 · ')&&r.mode!='单题练习'&&(resolved==='*'?r.subject==='*'||labels.length===1:r.subject===resolved))
+ if(ongoing)return go('practice/'+ongoing.id)
+ const r=await api('new',{b,subject:resolved,mode:'顺序全量'})
+ go('practice/'+r.r)
+}
+async function reorderRun(order){
+ if(busy||!current)return
+ clearTimeout(autoSave)
+ if(!current.result)cache()
+ busy=true
+ $('#work').inert=true
+ try{
+  await saving
+  const data=await api('session',{r:current.run.id,n:current.run.pos,op:'reorder',order})
+  if(route=='practice'&&bid==current.run.id){
+   draw(data)
+   const names={shuffle:'已打乱剩余题目顺序',sequence:'已恢复默认顺序',wrong:'已按错题优先重排',unanswered:'已将未做题排到前面'}
+   say(names[order]||'已重新排序')
+  }
+ }finally{
+  busy=false
+  if($('#work'))$('#work').inert=false
+ }
+}
+function draw(data){
+ const before=question(data.q.id)
+ if(before&&before.master!==data.q.master){
+  before.master=data.q.master
+  sidebar()
+ }
+ current=data
+ activeRunId=data.run.done?0:data.run.id
+ const {run,q,nav,value,result,ref}=data,n=run.pos,total=nav.length,exam=!!run.deadline,live=exam&&!run.done
+ const done=nav.filter(i=>live?i.filled:i.answered).length,marked=nav[n].marked
+ clearInterval(ticker)
+ const group=collectionFor(run),ended=run.done&&done<total
+ main.innerHTML=head(group?group.title+'练习':esc(runTitle(run)),(!live&&!group?button('切换模式',"setup("+run.b+",'"+esc(run.mode)+"','"+esc(run.subject||'')+"')",'sliders-horizontal'):'')+(!exam&&!run.done?button('结束做题',"move('end-practice')",'check'):'')+button(group?'返回'+group.title:'返回题库','leave()','arrow-left'),tiny((group?esc(bank(file(q.file).b)?.name):esc(run.mode))+' · '+(ended?'本轮已结束':run.done?'本轮已完成':done+' / '+total+' 题')))+
+ (run.done?(exam?examReport(nav):practiceReport(nav)):'')+typeSwitchBar(run,live)+
+ '<div class="study"><section id="work"><div class="row between wrap"><div class="row wrap">'+tag(q.subject,'violet')+tag(q.type,'blue')+(q.generated?tag('知识点出题','green'):'')+tiny('第 '+(n+1)+' / '+total+' 题　'+esc(q.chapter)+(q.topic?' · 来源知识点：'+esc(q.topic):''))+'</div><div class="row wrap">'+
+ (live?button(marked?'取消标记':'待检查',"move('mark')",'flag',marked?'selected':''):button(q.fav?'已收藏':'收藏',"toggleFlag('fav')",'star',q.fav?'selected':'')+button(q.master?'取消掌握':'标记已掌握',"toggleFlag('master')",'circle-check-big',q.master?'selected':'')+button(q.focus?'已标记不会':'标记不会',"toggleFlag('focus')",'flag',q.focus?'selected':''))+'</div></div>'+
+ '<div class="stem">'+esc(q.options.length&&S.types.indexOf(q.type)<2?q.body.split(q.options[0][1])[0]:q.body)+'</div>'+
+ (!live&&(q.streak||q.master)?'<div class="row wrap masteryState">'+(q.master?tag('已掌握','green'):tag('已连对 '+q.streak+' / 3 次','blue'))+tiny(q.master?'回答错误或部分正确时会移出已掌握。':'连续答对 3 次自动掌握。')+'</div>':'')+
+ (q.image?'<img class="original" src="'+q.image+'">':'')+
+ '<fieldset '+(result||run.done?'disabled':'')+' id="answers">'+inputArea(q,value,!!result||!!run.done)+'</fieldset>'+
+ '<div class="row between wrap space">'+(live?tiny('考试中 · 作答自动保存'):'<div class="row wrap">'+link('查看原文','viewStem()','file-search')+link('修改答案','openAnswerEditor()','pencil')+reviewStatus(q)+'</div>')+
+ '<div class="row wrap">'+(!exam&&!run.done&&!result?(!ref?button('查看答案',"move('reveal')",'eye'):button('隐藏答案',"move('hide')",'eye-off')):'')+(!exam&&!run.done&&!result?primary('提交答案',"move('submit')",'check'):!exam&&result?button('重做本题',"move('reset-item')",'rotate-ccw'):'')+'</div></div>'+
+ '<span id="wait"></span>'+(ref?feedback(ref,result):'')+
+ '<div class="row between space">'+(n?button('上一题',"move('read',"+(n-1)+')','arrow-left'):'<span></span>')+
+ (n<total-1?button('下一题',"move('read',"+(n+1)+')','arrow-right'):done<total?button('返回未答题',"move('read',"+nav.findIndex(i=>live?!i.filled:!i.answered)+')'):!live?button('再练一轮',group?'practiceCollection(false,current.run)':'setup('+run.b+',current.run.mode,current.run.subject)','','primary'):'')+'</div>'+
+ (!live?tiny(esc(file(q.file).name)+' · 第 '+q.page+' 页 · 原题号 '+esc(q.num||'未编号')):'')+
+ (run.done?tiny('快捷键：← / → / ↑ / ↓ 切题'):tiny('快捷键：'+(S.types.indexOf(q.type)==2?'1/T 正确 · 2/F 错误 · ':S.types.indexOf(q.type)<2&&q.options.length?'A–D / 1–4 选答案 · ':S.types.indexOf(q.type)==3?'Enter 下一空/提交 · ':'Ctrl+Enter 提交 · ')+(S.types.indexOf(q.type)<3?'Enter 提交/下一题 · ':'')+'← / → / ↑ / ↓ 切题'+(!exam?' · V 查看/隐藏答案':'')))+
+ '</section><section class="navigator"><div class="row between"><h2>答题卡</h2>'+(live?'<b id="clock"></b>':tag(ended?'本轮结束':run.done?'本轮完成':'进行中','blue'))+'</div><p id="count">已答 '+done+' / '+total+' · 剩余 '+(total-done)+'</p>'+progress(done,total)+
+ (!exam&&!run.done&&total>1?'<div class="orderTools">'+button('打乱顺序',"reorderRun('shuffle')",'shuffle')+button('恢复顺序',"reorderRun('sequence')",'list-ordered')+button('错题优先',"reorderRun('wrong')",'flame')+button('未做优先',"reorderRun('unanswered')",'circle-dashed')+'</div>':'')+
+ '<div class="numbers">'+nav.map(i=>'<button class="'+((live?i.filled:i.answered)?'filled ':'')+(i.seen?'seen ':'')+(i.marked?'marked ':'')+(n==i.n?'here':'')+'" onclick="move(\'read\','+i.n+')">'+(i.n+1)+'</button>').join('')+'</div>'+tiny('蓝底已答 · 圆点已看 · 方向键可上下左右跳题'+(exam?' · 橙色待检查':''))+
+ (!exam&&done>0?'<div class="space">'+button('重置本轮进度','resetCurrentRun()','rotate-ccw','danger')+'</div>':'')+
+ (live?primary('交卷',"move('finish')",'send'):'')+'</section></div>'
+ if($('#board'))bindBoard(value)
+ if($('#long')?.classList.contains('code'))$('#long').onkeydown=e=>{if(e.key=='Tab'){e.preventDefault();e.target.setRangeText('    ',e.target.selectionStart,e.target.selectionEnd,'end');changed()}}
+ $('#answers').oninput=changed
+ if(live){
+  const end=Date.now()+(run.deadline-data.now)*1000
+  function tick(){const s=Math.max(0,Math.ceil((end-Date.now())/1000));if($('#clock'))$('#clock').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
+   if(!s&&!busy){clearInterval(ticker);move('read')}}
+  ticker=setInterval(tick,500);tick()
+ }
+ paint()
+}
+function changed(){
+ clearTimeout(autoSave)
+ autoSave=setTimeout(cache,280)
+ if(current.run.deadline){
+  const v=readValue(),n=current.run.pos,filled=Array.isArray(v)?v.some(Boolean):!!v
+  current.nav[n].filled=filled
+  $('.here').classList.toggle('filled',filled)
+  const done=current.nav.filter(i=>i.filled).length
+  $('#count').textContent='已答 '+done+' / '+current.nav.length+' · 剩余 '+(current.nav.length-done)
+  $('.navigator .bar i').style.width=done/current.nav.length*100+'%'
+ }
+}
+async function toggleFlag(k){
+ if(busy||!current)return
+ const q=current.q
+ await api('flag',{id:q.id,k})
+ await move('read')
+ if(current?.q.id===q.id){
+  question(q.id)[k]=current.q[k]
+  sidebar();paint()
+  if(k==='master')say(current.q.master?'已加入「已掌握」':'已取消掌握，重新累计连对次数')
+  if(k==='focus')say(current.q.focus?'已加入「不会的题」':'已取消标记')
+ }
+}
+async function resetCurrentRun(){
+ if(!current||busy)return
+ if(!confirm('确认重置本轮进度？本轮所有已作答记录将被清空，并从第 1 题重新开始。'))return
+ await move('reset-run',0)
+ say('本轮进度已重置')
+}
+async function leave(){clearTimeout(autoSave);cache();await saving;go(collectionFor(current.run)?.route||'bank/'+current.run.b)}
+let ansEditState={aimage:null,aimage_data:null,clear_crop:false,preview:''}
+async function openAnswerEditor(){
+ if(!current)return
+ const q=await api('detail',{id:current.q.id})
+ const src=q.source||{}
+ ansEditState={aimage:src.image||null,aimage_data:null,clear_crop:false,preview:src.image?'/answer-image/'+src.image:(current.ref?.image||'')}
+ pop('自定义修改答案','<p class="excerpt">'+esc(q.body||'图形题')+'</p>'+
+  (q.status=='答案待确认'?[...new Set((q.candidates||[]).map(a=>a.answer).filter(Boolean))].map(a=>'<label class="row"><input type="radio" name="suggestedAnswer" value="'+esc(a)+'" onchange="document.querySelector(\'#customAns\').value=this.value"><span>'+esc(a)+'</span></label>').join(''):'')+
+  field('标准答案','<textarea id="customAns"  rows="4" placeholder="输入自定义标准答案（多空填空题请用中文分号 ； 分隔）">'+esc(q.answer||'')+'</textarea>')+
+  field('解析 / 补充说明（可选）','<textarea id="customExplain" rows="3" placeholder="可填写解题思路或补充笔记">'+esc(q.analysis||'')+'</textarea>')+
+  '<div class="row wrap space"><label class="btn" style="margin:0;flex:none">'+icon('image-plus',17)+'上传答案图片<input type="file" id="customImgInput" accept="image/*" hidden></label>'+
+  link('清除答案图片','clearCustomAnsImg()','trash-2')+tiny('也支持直接按 Ctrl+V 粘贴截图 · 点击图片可放大')+'</div>'+
+  '<div id="customImgPreview"></div>'+
+  '<div class="actions">'+button('取消','modal.close()')+primary('保存答案','saveCustomAnswer(this)','check')+'</div>')
+ renderCustomAnsPreview()
+ $('#customImgInput').onchange=async e=>{
+  const f=e.target.files?.[0]
+  if(!f)return
+  ansEditState.aimage_data=await readImageFile(f)
+  ansEditState.aimage=null
+  ansEditState.clear_crop=true
+  ansEditState.preview=ansEditState.aimage_data
+  renderCustomAnsPreview()
+ }
+ modal.onpaste=async e=>{
+  if(!$('#customAns'))return
+  const item=[...(e.clipboardData?.items||[])].find(x=>x.type.startsWith('image/'))
+  if(!item)return
+  e.preventDefault()
+  ansEditState.aimage_data=await readImageFile(item.getAsFile())
+  ansEditState.aimage=null
+  ansEditState.clear_crop=true
+  ansEditState.preview=ansEditState.aimage_data
+  renderCustomAnsPreview()
+  say('已粘贴答案图片')
+ }
+}
+function renderCustomAnsPreview(){
+ const box=$('#customImgPreview')
+ if(!box)return
+ box.innerHTML=ansEditState.preview?'<img class="original" title="点击放大查看" src="'+ansEditState.preview+'">':tiny('暂无答案图片')
+}
+function clearCustomAnsImg(){
+ ansEditState={aimage:null,aimage_data:null,clear_crop:true,preview:''}
+ if($('#customImgInput'))$('#customImgInput').value=''
+ renderCustomAnsPreview()
+}
+async function saveCustomAnswer(btn){
+ btn.disabled=true
+ try{
+  await api('edit-answer',{id:current.q.id,answer:$('#customAns').value,analysis:$('#customExplain').value,aimage:ansEditState.aimage,aimage_data:ansEditState.aimage_data,clear_crop:ansEditState.clear_crop,r:current.run.id,n:current.run.pos})
+  modal.onpaste=null
+  modal.close()
+  await move('read')
+  say('标准答案已保存')
+ }finally{btn.disabled=false}
+}
+function board(locked){
+ return '<div class="row wrap">'+(locked?'':sel('tool',['自由绘制','直线','箭头','矩形','圆形','文字标注'])+button('撤销','undo()','undo')+button('清空','erase()','trash'))+'</div><canvas id="board" width="900" height="540"></canvas>'
+}
+let stack=[],canvas,ctx
+function snapshot(){return [ctx.getImageData(0,0,900,540),canvas.dataset.used||'']}
+function restore([img,used]){ctx.putImageData(img,0,0);canvas.dataset.used=used}
+function undo(){if(stack.length){restore(stack.pop());changed()}}
+function erase(){stack.push(snapshot());ctx.fillStyle='white';ctx.fillRect(0,0,900,540);canvas.dataset.used='';changed()}
+function bindBoard(v){
+ stack=[];canvas=$('#board');ctx=canvas.getContext('2d')
+ ctx.fillStyle='white';ctx.fillRect(0,0,900,540);ctx.strokeStyle=ctx.fillStyle='#1d2a40';ctx.lineWidth=3;ctx.lineCap='round';ctx.font='23px sans-serif'
+ if(v){const image=new Image(),c=ctx;image.onload=()=>c.drawImage(image,0,0);image.src=v;canvas.dataset.used='1'}
+ if(current.result||current.run.done)return
+ let active=false,x,y,tool
+ function pos(e){const box=canvas.getBoundingClientRect();return [(e.clientX-box.left)*900/box.width,(e.clientY-box.top)*540/box.height]}
+ canvas.onpointerdown=e=>{
+  tool=$('#tool').value;[x,y]=pos(e);stack.push(snapshot());if(stack.length>35)stack.shift()
+  if(tool=='文字标注'){const s=prompt('输入文字');if(s){ctx.fillStyle='#1d2a40';ctx.fillText(s,x,y);canvas.dataset.used='1';changed()}return}
+  active=true;canvas.setPointerCapture(e.pointerId);ctx.beginPath();ctx.moveTo(x,y)
+ }
+ canvas.onpointermove=e=>{
+  if(!active)return
+  const [a,b]=pos(e)
+  if(tool!='自由绘制'){restore(stack.at(-1));ctx.beginPath();ctx.moveTo(x,y)}
+  if(tool=='圆形'){ctx.beginPath();ctx.arc(x,y,Math.hypot(a-x,b-y),0,Math.PI*2)}
+  else if(tool=='矩形')ctx.rect(x,y,a-x,b-y)
+  else {ctx.lineTo(a,b);if(tool=='箭头'){const t=Math.atan2(b-y,a-x);for(const k of [t-.45,t+.45]){ctx.moveTo(a,b);ctx.lineTo(a-18*Math.cos(k),b-18*Math.sin(k))}}}
+  ctx.stroke();canvas.dataset.used='1'
+ }
+ canvas.onpointerup=canvas.onpointercancel=()=>{active=false;changed()}
+}
+window.addEventListener('keydown',e=>{
+ if(route!='practice'||!current||busy||modal.open||e.altKey||e.metaKey||e.isComposing)return
+ const el=document.activeElement
+ const inText=el&&(el.tagName=='TEXTAREA'||el.tagName=='SELECT'||el.isContentEditable||(el.tagName=='INPUT'&&!['radio','checkbox','button','submit'].includes(el.type)))
+ const {run,q,nav,result,ref}=current,n=run.pos,total=nav.length,exam=!!run.deadline,ty=S.types.indexOf(q.type)
+ if(inText){
+  if(el.classList.contains('blank')&&e.key=='Enter'&&!e.shiftKey&&!e.ctrlKey){
+   e.preventDefault()
+   const blanks=$$('.blank'),idx=blanks.indexOf(el)
+   if(idx>=0&&idx<blanks.length-1)blanks[idx+1].focus()
+   else if(!exam&&!result)move('submit')
+   else if(n<total-1)move('read',n+1)
+  }else if(el.id=='long'&&e.key=='Enter'&&e.ctrlKey&&!exam&&!result){
+   e.preventDefault();move('submit')
+  }
+  return
+ }
+ if(e.ctrlKey)return
+ if(e.key=='ArrowLeft'&&n>0){e.preventDefault();return move('read',n-1)}
+ if(e.key=='ArrowRight'&&n<total-1){e.preventDefault();return move('read',n+1)}
+ if(e.key=='ArrowUp'||e.key=='ArrowDown'){
+  const grid=$('.numbers')
+  const cols=grid?Math.max(1,getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length):5
+  if(e.key=='ArrowUp'&&n>=cols){e.preventDefault();return move('read',n-cols)}
+  if(e.key=='ArrowDown'){
+   const next=n+cols<total?n+cols:(Math.floor(n/cols)<Math.floor((total-1)/cols)?total-1:-1)
+   if(next>=0){e.preventDefault();return move('read',next)}
+  }
+ }
+ if(run.done)return
+ if(e.key=='Enter'){
+  e.preventDefault()
+  if(!exam&&!result){
+   const v=readValue(),has=Array.isArray(v)?v.some(Boolean):!!v
+   if(has)return move('submit')
+  }else if(n<total-1)return move('read',n+1)
+  return
+ }
+ if((e.key=='v'||e.key=='V')&&!exam&&!result){e.preventDefault();return move(ref?'hide':'reveal')}
+ if(e.key=='Escape'&&!exam&&!result&&ref){e.preventDefault();return move('hide')}
+ if(result||(exam&&run.done))return
+ const picks=$$('input[name="pick"]')
+ if(!picks.length)return
+ let target=null
+ if(ty==2){
+  if(/^[1tTyY]$/.test(e.key))target=picks.find(x=>x.value=='正确')
+  else if(/^[2fFnN]$/.test(e.key))target=picks.find(x=>x.value=='错误')
+ }else if(ty<=1){
+  if(/^[1-8]$/.test(e.key))target=picks[Number(e.key)-1]
+  else if(/^[a-hA-H]$/.test(e.key))target=picks.find(x=>x.value==e.key.toUpperCase())
+ }
+ if(target){
+  e.preventDefault()
+  target.checked=ty==1?!target.checked:true
+  changed()
+ }
+})
+

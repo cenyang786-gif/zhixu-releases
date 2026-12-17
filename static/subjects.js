@@ -1,0 +1,107 @@
+// Subjects belong to files within a bank. A question may override its file.
+const subjectNames=()=>[...new Set([...S.files.map(f=>f.subject),...S.questions.map(q=>q.subject)])].filter(Boolean)
+const courseList=()=>'<datalist id="courseList">'+opts(subjectNames())+'</datalist>'
+function courseIcon(s){
+ if(/虚拟化|云计算|操作系统/.test(s))return 'server'
+ if(/体系结构|架构|网络/.test(s))return 'network'
+ if(/软件工程|编程|程序/.test(s))return 'code-xml'
+ return s=='未分类'?'folder-question':'book-open'
+}
+function bankSubjects(qs){
+ const labels=unique(qs,'subject')
+ return labels.length?'<div class="subjectTags">'+labels.map(t=>tag(t+' '+qs.filter(q=>q.subject===t).length,t==='未分类'?'orange':'blue')).join('')+'</div>':''
+}
+function courseCards(qs){
+ const labels=unique(qs,'subject')
+ if(!labels.length)return ''
+ return '<section class="coursePanel"><div class="title between"><h2>按学科学习</h2>'+tiny(labels.length+' 门学科 · 单击筛选，双击直接做题')+'</div><div class="courses">'+
+ ['',...labels].map((s,i)=>{
+  const rows=s?qs.filter(q=>q.subject===s):qs
+  const active=s===(filter.subject||'')
+  return '<button class="courseCard '+(active?'chosen':'')+'" title="单击筛选，双击直接开始做题" aria-pressed="'+active+'" onclick="selectCourse('+i+')" ondblclick="openCourse('+i+')">'+
+   badge(i?courseIcon(s):'layers',s=='未分类'?'orange':['blue','green','violet','blue'][i%4])+
+   '<div class="grow"><b>'+esc(s||'全部学科')+'</b>'+tiny(rows.length+' 题 · 已做 '+rows.filter(q=>q.attempts).length)+'</div>'+(active?icon('check-circle-2',17):'')+'</button>'
+ }).join('')+'</div></section>'
+}
+let lastCourseClick={b:0,i:-1,at:0},openingCourse=false
+function selectCourse(i){
+ const now=Date.now()
+ if(lastCourseClick.b===bid&&lastCourseClick.i===i&&now-lastCourseClick.at<450){
+  lastCourseClick={b:0,i:-1,at:0}
+  return openCourse(i)
+ }
+ lastCourseClick={b:bid,i,at:now}
+ const name=['',...unique(pool(bid),'subject')][i]
+ filter={subject:name}
+ pageNo=0
+ bankPage()
+ paint()
+}
+async function openCourse(i){
+ if(openingCourse)return
+ const labels=unique(pool(bid),'subject')
+ const name=['',...labels][i]
+ const subject=name||(labels.length===1?labels[0]:'*')
+ if(!subject)return
+ openingCourse=true
+ try{
+  const ongoing=S.runs.find(r=>r.b==bid&&!r.done&&!r.deadline&&(subject==='*'?r.subject==='*'||labels.length===1:r.subject===subject))
+  if(ongoing)return go('practice/'+ongoing.id)
+  const r=await api('new',{b:bid,subject,mode:'顺序全量'})
+  go('practice/'+r.r)
+ }finally{openingCourse=false}
+}
+function editSubject(fid,id=0){
+ const f=file(fid),q=question(id)
+ const current=q?.subject||f.subject
+ const desc=id?'仅修改这道题的学科，已开始的练习保持原题单。':'修改后，本文件中未单独指定学科的题目会一起移动，作答记录保留。'
+ pop(id?'调整题目学科':'调整文件学科','<p class="excerpt">'+esc(q?.body||f.name)+'</p>'+
+  field('学科名称','<input id="courseName" maxlength="48" list="courseList" placeholder="输入或选择学科" value="'+esc(current)+'">')+courseList()+
+  tiny(desc)+'<div class="actions">'+button(id?'跟随文件':'重新识别','saveSubject('+fid+','+id+',true)')+primary('保存','saveSubject('+fid+','+id+',false)','check')+'</div>')
+ $('#courseName').select()
+}
+async function saveSubject(f,q,reset){
+ const name=$('#courseName').value.trim()
+ if(!name&&!reset)return say('请输入学科名称')
+ const reply=await api('subject',{f,q,name:reset?'':name})
+ modal.close()
+ filter={};pageNo=0
+ await render(true)
+ say('已调整为「'+reply.subject+'」')
+}
+async function previewSubjects(){
+ const input=$('#uploads'),files=[...input.files],area=$('#chosen')
+ if(!files.length){area.innerHTML='';return}
+ const old=$('#newName')
+ if(!old.value||old.value===old.dataset.auto){
+  old.value=files.length>1?'综合复习 · '+new Date().toLocaleDateString('zh-CN'):files[0].name.replace(/\.[^.]+$/,'')
+  old.dataset.auto=old.value
+ }
+ area.innerHTML='<div class="row between"><b>按文件分学科</b>'+tiny(files.length+' 份资料')+'</div>'+tiny('可直接修改学科。留空时会在导入后参考标题和正文。')+
+ '<div class="fileCourses">'+files.map((f,i)=>{
+  const dup=S.files.find(x=>x.name===f.name)
+  return '<label class="courseFile"><span>'+icon('file-text',16)+esc(f.name)+(dup?' '+tag('重复提交 · 已在「'+(bank(dup.b)?.name||'题库')+'」','orange'):'')+'</span><input aria-label="第 '+(i+1)+' 份文件的学科" class="courseInput" list="courseList" maxlength="48" placeholder="自动识别"></label>'
+ }).join('')+'</div>'+courseList()
+ paint()
+ const fields=$$('.courseInput')
+ fields.forEach(el=>el.oninput=()=>el.dataset.changed='1')
+ const r=await api('subject-preview',{b:Number($('#target').value),names:files.map(f=>f.name)})
+ fields.forEach((el,i)=>{
+  if(!el.isConnected||el.dataset.changed)return
+  el.placeholder=r.labels[i]=='未分类'?'待识别，可填写':'自动 · '+r.labels[i]
+  el.title=el.placeholder
+  if(r.labels[i]!='未分类')el.value=r.labels[i]
+  el.dataset.suggested=el.value
+ })
+}
+function scopedQuestions(qs,subject){return !subject||subject==='*'?qs:qs.filter(q=>q.subject===subject)}
+function setupSubjects(requested){
+ const labels=unique(pool(Number($('#bank').value)),'subject')
+ const found=labels.includes(requested)||requested==='*'
+ const value=labels.length===1?labels[0]:found?requested:''
+ $('#subjectSetup').innerHTML=field('选择学科','<select id="runSubject" onchange="rangeFields()">'+
+   (labels.length!=1?'<option value="">请选择一门学科</option>':'')+
+   labels.map(s=>'<option value="'+esc(s)+'" '+(value==s?'selected':'')+'>'+esc(s)+' · '+pool(Number($('#bank').value)).filter(q=>q.subject==s).length+' 题</option>').join('')+
+   (labels.length>1?'<option value="*" '+(value=='*'?'selected':'')+'>全部学科（混合练习）</option>':'')+'</select>')
+ rangeFields()
+}
