@@ -74,10 +74,9 @@ function toggleMenu(){document.body.classList.toggle('menu')}
 function go(path){modal.close();document.body.classList.remove('menu');if(location.hash=='#'+path)render();else location.hash=path}
 const runTitle=r=>r.b?bank(r.b)?.name:r.mode==='收藏题目'?'跨题库收藏':'跨题库 · '+r.mode
 function activeRun(){
- if(!S?.runs?.length)return null
- const ongoing=S.runs.filter(r=>!r.done)
- if(!ongoing.length)return null
- return ongoing.find(r=>r.id==activeRunId)||ongoing[0]
+ // Old unfinished sessions stay in history. Only a timed exam needs a reminder across restarts.
+ const runs=S?.runs||[]
+ return runs.find(r=>r.id===activeRunId&&!r.done)||runs.find(r=>!r.done&&r.deadline>Date.now()/1000)
 }
 function resumeBanner(){
  const r=activeRun()
@@ -156,7 +155,7 @@ function init(){
  window.addEventListener('hashchange',()=>{if(route=='practice'){clearTimeout(autoSave);cache()}render()})
  document.addEventListener('click',e=>{const img=e.target.closest('img.original');if(img&&img.src&&!img.closest('.frame'))openZoom(img.src)})
  window.addEventListener('pagehide',()=>{
-    if(route=='practice'&&!busy&&current&&!current.run.done&&!current.result&&$('#work')){
+    if(route=='practice'&&!busy&&current&&current.run.mode!==memoryMode&&!current.run.done&&!current.result&&$('#work')){
       const {id:r,pos:n}=current.run
       fetch('/api/session',{method:'POST',keepalive:true,headers:{'X-Study':'1','Content-Type':'application/json'},body:JSON.stringify({r,n,op:'draft',value:readValue()})}).catch(()=>{})
     }
@@ -573,7 +572,7 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.9'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.10'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>关闭服务后，复制整个 data 文件夹即可备份原始资料、题库和学习记录。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已评分作答次数计算，部分得分计为未完全正确。'))
  updatePanel('state')

@@ -122,6 +122,7 @@ async function move(op,n){
  try{
   await saving
   const data=await api('session',{r,n:n??here,op,value})
+  if(data.run.done&&activeRunId===r)activeRunId=0
   if(memory&&op==='end-practice'&&route==='practice'&&bid==r)return leave()
   if(route=='practice'&&bid==r){draw(data);if(n!=null||op==='end-practice'||op==='resume-practice')window.scrollTo(0,0)}
  }finally{
