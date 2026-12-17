@@ -83,7 +83,7 @@ function resumeBanner(){
  const r=activeRun()
  if(!r||route=='practice')return ''
  const label=(r.subject&&r.subject!='*'?r.subject:'全部学科')+' · '+r.mode
- return '<div class="resumeBar"><div class="row grow"><span class="liveDot"></span><div class="grow"><b>正在'+(r.deadline?'考试':'做题')+' · '+esc(label)+'</b>'+tiny(esc(runTitle(r)||'')+' · 第 '+(r.pos+1)+' / '+r.total+' 题（已答 '+r.completed+' 题）')+'</div></div>'+primary('返回做题',"go('practice/"+r.id+"')",'arrow-left')+'</div>'
+ return '<div class="resumeBar"><div class="row grow"><span class="liveDot"></span><div class="grow"><b>正在'+(r.mode===memoryMode?'背题':r.deadline?'考试':'做题')+' · '+esc(label)+'</b>'+tiny(esc(runTitle(r)||'')+' · 第 '+(r.pos+1)+' / '+r.total+' 题（'+(r.mode===memoryMode?'已看':'已答')+' '+r.completed+' 题）')+'</div></div>'+primary(r.mode===memoryMode?'返回背题':'返回做题',"go('practice/"+r.id+"')",'arrow-left')+'</div>'
 }
 function head(title,actions='',sub=''){
  return resumeBanner()+'<header><div class="row">'+button('','toggleMenu()','menu','mobile plain')+'<div><h1>'+title+'</h1>'+sub+'</div></div><div class="row wrap">'+actions+'</div></header>'
@@ -145,7 +145,7 @@ function setAppearance(key,value){
 function sidebar(){
  const active=['bank','report','practice'].includes(route)?'banks':route
  const r=route!='practice'?activeRun():null
- const resumeBtn=r?'<button class="resumeSide" onclick="go(\'practice/'+r.id+'\')"><span class="liveDot"></span><span class="grow"><b>返回做题</b><small>'+esc((r.subject&&r.subject!='*'?r.subject:'全部学科')+' · '+(r.pos+1)+'/'+r.total)+'</small></span>'+icon('arrow-right',16)+'</button>':''
+ const resumeBtn=r?'<button class="resumeSide" onclick="go(\'practice/'+r.id+'\')"><span class="liveDot"></span><span class="grow"><b>'+(r.mode===memoryMode?'返回背题':'返回做题')+'</b><small>'+esc((r.subject&&r.subject!='*'?r.subject:'全部学科')+' · '+(r.pos+1)+'/'+r.total)+'</small></span>'+icon('arrow-right',16)+'</button>':''
  side.innerHTML='<div class="logo"><img src="/static/mark.svg" width="38">知序<span>智能刷题</span></div>'+resumeBtn+'<nav>'+nav.map(([key,i,s])=>button('<span>'+s+'</span>'+(['wrong','focus','master'].includes(key)?'<b data-count="'+key+'"></b>':''),"go('"+key+"')",i,active==key?'active':'')).join('')+'</nav><div class="displayTools">'+displayTools()+'</div><footer><span class="dot"></span>本地存储已连接</footer>'
  updateNavCounts()
  alignNav()
@@ -214,7 +214,7 @@ function badge(i,c='blue'){return '<span class="badge '+c+'">'+icon(i,20)+'</spa
 function home(){
  const m=stats(S.questions),recent=S.runs.find(r=>!r.done),newUser=!S.questions.length
  const dateStr=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'})
- main.innerHTML=head('学习概览',button(S.remote?'AI · '+esc(S.connection.status):'连接 AI',"go('ai')",'unplug','aiQuick')+button('模拟考试',"setup(0,'模拟考试')",'timer')+primary('导入资料','upload()','upload'),'<small class="date">'+icon('calendar-days',15)+dateStr+'</small>')+
+ main.innerHTML=head('学习概览',button(S.remote?'AI · '+esc(S.connection.status):'连接 AI',"go('ai')",'unplug','aiQuick')+button('背题模式',"setup(0,memoryMode)",'book-open')+button('模拟考试',"setup(0,'模拟考试')",'timer')+primary('导入资料','upload()','upload'),'<small class="date">'+icon('calendar-days',15)+dateStr+'</small>')+
  (newUser?'<section id="hero"><div><h2>从一份学习资料开始</h2><p>上传文档或图片，自动识别题目，建立你的专属题库。</p>'+primary('选择文件','upload()','file-up')+tiny('或拖放文件、文件夹到这里')+'</div></section>':'')+
  metrics([['list-checks','累计做题',m.attempts,'今日完成 '+m.today+' 题','blue',"go('history')"],['chart-no-axes-combined','总体正确率',m.rate,'累计答对 '+m.correct+' 题','green',"go('history')"],['book-x','错题本',m.wrong,'待巩固的题目','orange',"go('wrong')"],['circle-check-big','已掌握',m.master,'连对 3 次自动掌握 · 查看题目','violet',"go('master')"]])+
  fileAlerts()+'<div class="grid">'+card('我的题库',bankList(S.banks.slice(0,4)),link('全部题库 →',"go('banks')"))+
@@ -232,7 +232,7 @@ function types(qs,bankId=0){return '<div class="types">'+S.types.map(t=>{const r
 function bankList(rows){
  return rows.length?rows.map((b,i)=>{const m=stats(pool(b.id));return '<button class="list" onclick="go(\'bank/'+b.id+'\')">'+badge('book-open',['blue','green','violet','orange'][i%4])+'<div class="grow"><b>'+esc(b.name)+'</b>'+bankSubjects(pool(b.id))+tiny('已完成 '+m.done+' / '+m.total+' 题　正确率 '+m.rate)+progress(m.done,m.total)+'</div>'+icon('chevron-right')+'</button>'}).join(''):empty('还没有题库','folder-open',link('新建题库','editBank()','plus'))
 }
-function runList(rows){return rows.map(r=>'<button class="list" onclick="go(\'practice/'+r.id+'\')"><div class="grow"><b>'+esc(runTitle(r))+'</b>'+tiny((r.subject&&r.subject!='*'?esc(r.subject):'全部学科')+' · '+esc(r.mode)+' · '+date(r.started)+' · '+r.completed+'/'+r.total+' 题')+'</div>'+tag(r.done?(r.deadline?'考试报告':r.completed<r.total?'已结束':'已完成'):'继续','blue')+'</button>').join('')||empty('暂无练习记录')}
+function runList(rows){return rows.map(r=>'<button class="list" onclick="go(\'practice/'+r.id+'\')"><div class="grow"><b>'+esc(runTitle(r))+'</b>'+tiny((r.subject&&r.subject!='*'?esc(r.subject):'全部学科')+' · '+esc(r.mode)+' · '+date(r.started)+' · '+(r.mode===memoryMode?'已看 ':'')+r.completed+'/'+r.total+' 题')+'</div>'+tag(r.done?(r.deadline?'考试报告':r.completed<r.total?'已结束':'已完成'):'继续','blue')+'</button>').join('')||empty('暂无练习记录')}
 function fileAlerts(){
  const count=S.files.filter(f=>!f.checked).length
  return count?'<div class="notice row between"><span>'+count+' 份资料正在解析或等待核对</span>'+link('查看导入报告',"go('banks')",'arrow-right')+'</div>':''
@@ -259,7 +259,7 @@ function bankPage(){
  const showFiles=S.files.filter(f=>f.b==bid&&(!filter.subject||filter.subject==f.subject||qs.some(q=>q.file==f.id)))
  main.innerHTML=head(esc(b.name),button('管理','editBank(bid)','settings-2')+button('添加资料','upload(bid)','plus')+primary('开始练习','setup(bid)','play'),tiny('我的题库 / '+esc(filter.subject||'全部学科')+' · '+qs.length+' 道题'))+courseCards(all)+
  metrics([['book-open','题库进度',pct(m.done,m.total),'已做 '+m.done+' · 未做 '+(m.total-m.done),'blue',"jumpBankLevel('未做')"],['check','累计答对',m.correct,'正确率 '+m.rate,'green',"go('history')"],['x','累计答错',m.errors,'错题本 '+m.wrong+' 题','orange',"goFiltered('wrong',{b:String(bid),subject:filter.subject||''})"],['award','已掌握',m.master,'查看本题库已掌握的题目','violet',"goFiltered('master',{b:String(bid),subject:filter.subject||''})"]])+
- '<div class="row wrap space">'+button('全量练习',"setup(bid,'顺序全量')",'layers')+button('智能复习',"setup(bid,'智能复习')",'brain')+button('模拟考试',"setup(bid,'模拟考试')",'timer')+button(filter.subject?'重置「'+esc(filter.subject)+'」进度':'重置题库进度',"resetBankProgress(bid,'"+esc(filter.subject||'')+"')",'rotate-ccw','danger')+'</div>'+
+ '<div class="row wrap space">'+button('全量练习',"setup(bid,'顺序全量')",'layers')+button('背题模式','setup(bid,memoryMode)','book-open')+button('智能复习',"setup(bid,'智能复习')",'brain')+button('模拟考试',"setup(bid,'模拟考试')",'timer')+button(filter.subject?'重置「'+esc(filter.subject)+'」进度':'重置题库进度',"resetBankProgress(bid,'"+esc(filter.subject||'')+"')",'rotate-ccw','danger')+'</div>'+
  (runs.length?card('继续上次练习',runList(runs.slice(0,4))):'')+card('题型分布与正确率',types(qs,bid),tiny('点击任意题型可直接专项练习'))+card('资料与导入报告',fileList(showFiles),batchButton(showFiles)||tiny('点击学科名可调整归类'))+card('题目列表','<div id="questions"></div>')
  listQuestions()
 }
@@ -573,7 +573,7 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.7'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.8'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>关闭服务后，复制整个 data 文件夹即可备份原始资料、题库和学习记录。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已评分作答次数计算，部分得分计为未完全正确。'))
  updatePanel('state')

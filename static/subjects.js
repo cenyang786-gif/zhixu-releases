@@ -45,7 +45,7 @@ async function openCourse(i){
  if(!subject)return
  openingCourse=true
  try{
-  const ongoing=S.runs.find(r=>r.b==bid&&!r.done&&!r.deadline&&(subject==='*'?r.subject==='*'||labels.length===1:r.subject===subject))
+  const ongoing=S.runs.find(r=>r.b==bid&&!r.done&&!r.deadline&&r.mode!==memoryMode&&(subject==='*'?r.subject==='*'||labels.length===1:r.subject===subject))
   if(ongoing)return go('practice/'+ongoing.id)
   const r=await api('new',{b:bid,subject,mode:'顺序全量'})
   go('practice/'+r.r)

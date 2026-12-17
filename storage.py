@@ -291,6 +291,13 @@ def reparse_file(fid):
 
 def public(q):
     return {k:q.get(k) for k in ('num','file','page','body','type','chapter','topic','status','review','crop','generated','knowledge_source')}
+def has_original_answer(q):
+    src=q.get('source') or {}
+    return bool(q.get('status')=='已确认' and not q.get('review') and not q.get('generated')
+                and src.get('file') and src.get('page') and not src.get('uncertain')
+                and src.get('method') not in ('自定义修改','知识点出题','AI 建议位置')
+                and not src.get('image') and ((q.get('answer') or '').strip() or src.get('crop')))
+
 def listing(c,b=0):
     sql="""select q.*,coalesce(nullif(q.subject_override,''),f.subject) subject,count(i.at) attempts, sum(case when json_extract(i.result,'$.score')=100 then 1 else 0 end) correct,
     sum(case when json_extract(i.result,'$.score')<100 then 1 else 0 end) errors,max(i.at) last
@@ -298,7 +305,8 @@ def listing(c,b=0):
     # File IDs follow selection order; question IDs now reflect worker completion.
     out=allrows(c,sql+('where q.b=? ' if b else '')+'group by q.id order by q.f,q.id',*([b] if b else []))
     for r in out:
-        r.update(public(load(r.pop('data'))))
+        data=load(r.pop('data'))
+        r.update(public(data),has_original=has_original_answer(data))
         r['level']='重点复习' if r['focus'] else '已掌握' if r['master'] else '不熟悉' if r['attempts'] else '未做'
     return out
 

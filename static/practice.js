@@ -1,4 +1,5 @@
-const modes=['顺序全量','随机全量','错题优先全量','按条件练习','未做题目','错题重做','历史错题','收藏题目','不熟悉','重点复习','智能复习','模拟考试']
+const memoryMode='背题模式'
+const modes=['顺序全量',memoryMode,'随机全量','错题优先全量','按条件练习','未做题目','错题重做','历史错题','收藏题目','不熟悉','重点复习','智能复习','模拟考试']
 let current,saving=Promise.resolve(),busy=false,autoSave
 function setup(id=0,mode=modes[0],subject=filter.subject){
  if(!S.banks.length)return upload()
@@ -10,11 +11,17 @@ function rangeFields(keep=false){
  const old=(id,value)=>keep&&$('#'+id)?$('#'+id).value:value
  const random=keep?$('#random')?.checked:undefined
  const b=Number($('#bank').value),subject=$('#runSubject').value,qs=scopedQuestions(pool(b),subject),mode=$('#mode').value,exam=mode=='模拟考试'
+ $('#modal h2').textContent=mode===memoryMode?memoryMode:'开始练习'
+ for(const option of $('#runSubject').options){
+  if(!option.value||option.value==='*')continue
+  const rows=scopedQuestions(pool(b),option.value)
+  option.textContent=option.value+' · '+(mode===memoryMode?'可背 '+rows.filter(q=>q.has_original).length+' / ':'')+rows.length+' 题'
+ }
  if(!subject){
   $('#rangeInfo').textContent=''
   $('#startAction').textContent=''
   previewId++
-  $('#ranges').innerHTML=tiny(qs.length?'选择学科后可设置本轮题目范围。':'题库暂无题目')
+  $('#ranges').innerHTML=tiny(qs.length?(mode===memoryMode?'选择学科后，逐题显示资料里的标准答案和解析。':'选择学科后可设置本轮题目范围。'):'题库暂无题目')
   return
  }
  $('#ranges').innerHTML=(mode.includes('全量')?'<p>本轮将包含「'+esc(subject==='*'?'全部学科':subject)+'」全部 '+qs.length+' 道题，新导入的题目在下一轮加入。</p>':
@@ -43,7 +50,14 @@ async function previewRun(){
   if(!info.isConnected||seq!==previewId)return
   const smart=options.mode==='智能复习'
   info.innerHTML='<b>'+(smart&&total?'共 '+total+' 题 · 待复习 '+available+' 题':'可练 '+available+' / '+total+' 题')+'</b>'
-  if(available){
+  if(options.mode===memoryMode&&total){
+   info.innerHTML='<b>可背 '+available+' / '+total+' 题</b>'+tiny('打开题目即显示原文答案，不计分。'+(total>available?'另有 '+(total-available)+' 道题没有已确认的原文答案，已跳过。':''))
+   if(available)action.innerHTML=primary('开始背题','startRun()','book-open')
+   else{
+    info.innerHTML+=tiny('请调整筛选或到导入报告核对答案。')
+    action.innerHTML=options.type||options.chapter||options.topic?button('清除筛选','clearPracticeFilters()','rotate-ccw'):button('查看题库',"go('bank/"+options.b+"')",'library')
+   }
+  }else if(available){
    if(smart)info.innerHTML+=tiny('只练标记不会的题和已到复习时间的题。')
    action.innerHTML=primary('开始','startRun()','play')
   }else if(total){
@@ -87,17 +101,19 @@ function readValue(){
  return $$('input[name="pick"]:checked').map(el=>el.value).join('')
 }
 function cache(){
- if(!current||current.run.done||current.result||busy||!$('#work'))return
+ if(!current||current.run.mode===memoryMode||current.run.done||current.result||busy||!$('#work'))return
  const value=readValue(),r=current.run.id,n=current.run.pos
  saving=saving.catch(()=>{}).then(()=>api('session',{r,n,op:'draft',value})).catch(e=>{say('草稿未保存 · '+e.message);throw e})
 }
 async function move(op,n){
  if(busy||!current)return
  if(current.run.done&&['submit','hide','reveal','end-practice'].includes(op))return
- if(op==='end-practice'&&!confirm('结束本轮练习？未提交的答案会保留为草稿，不计分。可从学习记录中继续。'))return
+ const memory=current.run.mode===memoryMode
+ if(memory&&!['read','end-practice'].includes(op))return
+ if(op==='end-practice'&&!confirm(memory?'结束本轮背题？已看进度会保留在学习记录中。':'结束本轮练习？未提交的答案会保留为草稿，不计分。可从学习记录中继续。'))return
  clearTimeout(autoSave)
  const r=current.run.id,here=current.run.pos
- const value=readValue()
+ const value=memory?undefined:readValue()
  if(op=='finish'&&!confirm('确认交卷？提交后将无法继续修改。'))return
  if(!current.result&&op!='submit'&&op!='end-practice')cache()
  busy=true
@@ -106,6 +122,7 @@ async function move(op,n){
  try{
   await saving
   const data=await api('session',{r,n:n??here,op,value})
+  if(memory&&op==='end-practice'&&route==='practice'&&bid==r)return leave()
   if(route=='practice'&&bid==r){draw(data);if(n!=null||op==='end-practice'||op==='resume-practice')window.scrollTo(0,0)}
  }finally{
   busy=false;clearTimeout(wait)
@@ -199,7 +216,7 @@ async function openTypedRun(b,subject,ty){
   const r=await api('new',{b,subject:resolved,mode,type:ty})
   return go('practice/'+r.r)
  }
- const ongoing=S.runs.find(r=>r.b==b&&!r.done&&!r.deadline&&!r.mode.startsWith('专项 · ')&&r.mode!='单题练习'&&(resolved==='*'?r.subject==='*'||labels.length===1:r.subject===resolved))
+ const ongoing=S.runs.find(r=>r.b==b&&!r.done&&!r.deadline&&r.mode!==memoryMode&&!r.mode.startsWith('专项 · ')&&r.mode!='单题练习'&&(resolved==='*'?r.subject==='*'||labels.length===1:r.subject===resolved))
  if(ongoing)return go('practice/'+ongoing.id)
  const r=await api('new',{b,subject:resolved,mode:'顺序全量'})
  go('practice/'+r.r)
@@ -223,6 +240,45 @@ async function reorderRun(order){
   if($('#work'))$('#work').inert=false
  }
 }
+function toggleMemoryAnswer(){
+ const answer=$('#memoryAnswer'),btn=$('#memoryToggle')
+ answer.hidden=!answer.hidden
+ btn.setAttribute('aria-expanded',String(!answer.hidden))
+ btn.textContent=answer.hidden?'显示答案':'收起答案'
+}
+function drawMemory({run,q,nav,ref}){
+ const n=run.pos,total=nav.length,seen=nav.filter(i=>i.seen).length
+ const choices=S.types.indexOf(q.type)<2&&q.options.length
+ const stem=choices?q.body.split(q.options[0][1])[0]:q.body
+ const src=ref?.source
+ const answer=ref?'<div class="memoryAnswer"><div class="row between"><h3>'+icon('book-open',18)+'原文标准答案</h3>'+
+  '<button id="memoryToggle" class="link" aria-controls="memoryAnswer" aria-expanded="true" onclick="toggleMemoryAnswer()">收起答案</button></div>'+
+  '<div id="memoryAnswer">'+(ref.answer?'<pre>'+esc(ref.answer)+'</pre>':'')+
+  (ref.image?'<img class="original" alt="原文答案截图" src="'+ref.image+'">':'')+
+  (ref.analysis?'<h3>原文解析</h3><pre>'+esc(ref.analysis)+'</pre>':'')+
+  link(esc(file(src.file)?.name)+' · 第 '+src.page+' 页','viewAnswerSource()','file-search')+'</div></div>':
+  '<p class="warn">原文答案已变更或待确认。'+link('核对原文','edit('+q.id+')','file-search')+'</p>'
+ const next=n+1<total?n+1:nav.findIndex(i=>!i.seen)
+ const finish=button('结束背题',"move('end-practice')",'check')
+ main.innerHTML=head(memoryMode,button('切换学科','setup(current.run.b,memoryMode,current.run.subject)','sliders-horizontal')+
+  (!run.done?finish:'')+button('返回题库','leave()','arrow-left'),tiny(esc(runTitle(run))+' · 只记录浏览进度，不计分'))+
+  '<div class="study"><section id="work" class="memory"><div class="row between wrap"><div class="row wrap">'+
+  tag(q.subject,'violet')+tag(q.type,'blue')+tiny('第 '+(n+1)+' / '+total+' 题　'+esc(q.chapter))+'</div>'+markButtons(q)+'</div>'+
+  '<div class="stem">'+esc(stem)+'</div>'+(q.image?'<img class="original" alt="题目截图" src="'+q.image+'">':'')+
+  (choices?'<div class="memoryChoices">'+q.options.map(([key,text])=>'<div class="'+(ref?.letters?.includes(key)?'correctOption':'')+'">'+esc(text)+'</div>').join('')+'</div>':'')+
+  answer+'<div class="row wrap between space">'+link('查看原题','viewStem()','file-search')+
+  '<div id="masteryStatus">'+masteryStatus(q)+'</div></div>'+
+  '<div class="row between space">'+(n?button('上一题',"move('read',"+(n-1)+')','arrow-left'):'<span></span>')+
+  (next>=0&&(!run.done||n+1<total)?primary(next===n+1?'下一题':'返回未看题',"move('read',"+next+')','arrow-right'):
+   run.done?primary('再背一轮','setup(current.run.b,memoryMode,current.run.subject)','rotate-ccw'):primary('完成本轮',"move('end-practice')",'check'))+
+  '</div></section><section class="navigator"><div class="row between"><h2>背题进度</h2>'+tag(run.done?'已结束':seen===total?'已看完':'进行中','blue')+
+  '</div><p id="count">已看 '+seen+' / '+total+' · 剩余 '+(total-seen)+'</p>'+progress(seen,total)+
+  '<div class="numbers">'+nav.map(i=>'<button class="'+(i.seen?'filled ':'')+(i.n===n?'here':'')+'" onclick="move(\'read\','+i.n+')">'+(i.n+1)+'</button>').join('')+
+  '</div>'+tiny('蓝底已看 · ← / → 切题 · V 显隐答案')+'</section></div>'
+ const grid=$('.numbers')
+ grid.scrollTop=$('.numbers .here').offsetTop-grid.offsetTop-grid.clientHeight/2
+ paint()
+}
 function draw(data){
  const before=question(data.q.id)
  if(before&&before.master!==data.q.master){
@@ -234,6 +290,7 @@ function draw(data){
  const {run,q,nav,value,result,ref}=data,n=run.pos,total=nav.length,exam=!!run.deadline,live=exam&&!run.done
  const done=nav.filter(i=>live?i.filled:i.answered).length,marked=nav[n].marked
  clearInterval(ticker)
+ if(run.mode===memoryMode)return drawMemory(data)
  const group=collectionFor(run),ended=run.done&&done<total
  main.innerHTML=head(group?group.title+'练习':esc(runTitle(run)),(!live&&!group?button('切换模式',"setup("+run.b+",'"+esc(run.mode)+"','"+esc(run.subject||'')+"')",'sliders-horizontal'):'')+(!exam&&!run.done?button('结束做题',"move('end-practice')",'check'):'')+button(group?'返回'+group.title:'返回题库','leave()','arrow-left'),tiny((group?esc(bank(file(q.file).b)?.name):esc(run.mode))+' · '+(ended?'本轮已结束':run.done?'本轮已完成':done+' / '+total+' 题')))+
  (run.done?(exam?examReport(nav):practiceReport(nav)):'')+typeSwitchBar(run,live)+
@@ -320,7 +377,12 @@ async function resetCurrentRun(){
  await move('reset-run',0)
  say('本轮进度已重置')
 }
-async function leave(){clearTimeout(autoSave);cache();await saving;go(collectionFor(current.run)?.route||'bank/'+current.run.b)}
+async function leave(){
+ clearTimeout(autoSave);cache();await saving
+ const {run}=current
+ if(run.mode===memoryMode)return goFiltered('bank/'+run.b,{subject:run.subject==='*'?'':run.subject})
+ go(collectionFor(run)?.route||'bank/'+run.b)
+}
 let ansEditState={aimage:null,aimage_data:null,clear_crop:false,preview:''}
 async function openAnswerEditor(){
  if(!current)return
@@ -438,6 +500,11 @@ window.addEventListener('keydown',e=>{
    const next=n+cols<total?n+cols:(Math.floor(n/cols)<Math.floor((total-1)/cols)?total-1:-1)
    if(next>=0){e.preventDefault();return move('read',next)}
   }
+ }
+ if(run.mode===memoryMode){
+  if(e.key==='Enter'&&!el?.closest('button,a')&&n<total-1){e.preventDefault();move('read',n+1)}
+  if(e.key.toLowerCase()==='v'&&ref){e.preventDefault();toggleMemoryAnswer()}
+  return
  }
  if(run.done)return
  if(e.key=='Enter'){

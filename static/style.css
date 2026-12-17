@@ -138,6 +138,15 @@ fieldset{padding:0;border:0;margin:0;min-width:0}
 .feedback{padding:16px 20px;background:#f3f7ff;border-radius:12px}
 .feedback h3:first-child{margin-top:0}.feedback.good{background:#effbf6}.feedback.bad{background:#fff4f3}
 .feedback pre{color:var(--ink);background:#ffffffb0}
+.memoryChoices{display:grid;gap:7px;margin:0 0 20px}
+.memoryChoices>div{border:1px solid var(--line);border-radius:9px;padding:10px 14px;white-space:pre-wrap}
+.memory:has(#memoryToggle[aria-expanded=true]) .correctOption{border-color:var(--green);color:var(--green);background:color-mix(in srgb,var(--green) 7%,var(--surface));font-weight:600}
+.memoryAnswer{background:color-mix(in srgb,var(--blue) 6%,var(--surface));padding:16px 20px;border-radius:12px;border-left:3px solid var(--blue)}
+.memoryAnswer h3{display:flex;align-items:center;gap:8px;color:var(--blue);margin:0;font-size:15px}
+.memoryAnswer pre{font-size:16px;padding:0;margin:10px 0 14px;background:transparent}
+.memoryAnswer .link{max-width:100%;text-align:left;white-space:normal}
+.memoryAnswer .link svg{flex:none}
+.memory #masteryStatus small{display:none}
 .kpSource{margin-top:14px;padding:12px 15px;background:#eefaf4;border:1px solid #c9eedb;border-radius:10px}
 .kpSource h3{margin-top:0;color:#118662;font-size:14px}
 .kpSource .kpTitle{margin:4px 0 8px;font-weight:600;color:#155e47;font-size:13px}

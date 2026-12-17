@@ -282,6 +282,8 @@ def edit_answer(c,d):
             if img_name or crop:recompute_question_stats(c,row['id'])
     return disclosed(c,q)
 
+MEMORY_MODE='背题模式'
+
 def practice_scope(c,d):
     b=d['b']
     mode=d['mode']
@@ -309,7 +311,8 @@ def practice_scope(c,d):
         check(len(labels)<=1,'当前题库包含多门学科，请先选择学科')
         subject=next(iter(labels),'')
     if subject!='*':qs=[q for q in qs if q['subject']==subject]
-    filters={'未做题目':lambda q:not q['attempts'],'错题重做':lambda q:q['wrong'],'历史错题':lambda q:q['errors'],
+    filters={MEMORY_MODE:lambda q:q['has_original'],
+        '未做题目':lambda q:not q['attempts'],'错题重做':lambda q:q['wrong'],'历史错题':lambda q:q['errors'],
         '不熟悉':lambda q:q['level']=='不熟悉','重点复习':lambda q:q['focus'],
         '智能复习':lambda q:q['focus'] or (q['attempts'] and q['due']<=now())}
     if mode not in ('顺序全量','随机全量','错题优先全量'):
@@ -323,6 +326,8 @@ def practice_scope(c,d):
 def newrun(c,d):
     mode=d['mode']
     b,subject,scope,qs=practice_scope(c,d)
+    if mode==MEMORY_MODE:
+        check(qs,'当前范围没有已确认的原文答案，请调整筛选或核对导入报告。')
     if mode=='智能复习' and scope and not qs:
         raise ValueError(f'当前范围共 {len(scope)} 题，没有到期或标记不会的题。可切换到「按条件练习」。')
     if mode in ('收藏题目','不会的题','已掌握'):
@@ -368,7 +373,9 @@ def session(d):
     with locks[r],db() as c:
         run=get(c,'runs',r)
         exam=bool(run['deadline'])
+        memory=run['mode']==MEMORY_MODE
         op=d.get('op','read')
+        if memory:check(op in ('read','end-practice'),'背题模式仅记录浏览进度')
         n=int(d.get('n',run['pos']))
         def item():return allrows(c,'select * from items where r=? and n=?',r,n)[0]
         count=c.execute('select count(*) from items where r=?',(r,)).fetchone()[0]
@@ -401,7 +408,7 @@ def session(d):
             run=get(c,'runs',r)
         if not run['done'] and not expired:
             if not exam and op=='end-practice':
-                if not i['result'] and 'value' in d:
+                if not memory and not i['result'] and 'value' in d:
                     c.execute('update items set draft=? where r=? and n=?',(dump(d['value']),r,n))
                 c.execute('update runs set done=? where id=?',(now(),r))
             if op in ('draft','submit') and not i['result']:
@@ -459,7 +466,8 @@ def session(d):
                 scores.append((row,assess(c,row,data,True)))
             for row,res in scores:save_result(c,r,row['n'],row['q'],res)
             c.execute('update runs set done=? where id=?',(now(),r))
-        c.execute("update items set seen=1 where r=? and n=?",(r,n))
+        if not memory or not run['done']:
+            c.execute("update items set seen=1 where r=? and n=?",(r,n))
         c.execute("update runs set pos=? where id=?",(n,r))
         run=get(c,'runs',r)
         i=item()
@@ -477,7 +485,14 @@ def session(d):
             for row in allrows(c,'select n,data,result from items join questions on q=id where r=? order by n',r):
                 qq=load(row['data'])
                 nav[row['n']].update(score=load(row['result'])['score'],type=qq['type'],topic=qq['topic'] or qq['chapter'] or qq['type'])
-        return dict(run=run,q=data,nav=nav,value=load(i['draft']),result=result,ref=result or (disclosed(c,q) if i['shown'] and not exam else None),now=now())
+        if memory:
+            # An answer may have been edited or unconfirmed since this list was saved.
+            ref=disclosed(c,q) if has_original_answer(q) else None
+            if ref and q['type'] in TYPES[:2]:
+                ref['letters']=extract.selection_letters(ref['answer'])
+        else:
+            ref=result or (disclosed(c,q) if i['shown'] and not exam else None)
+        return dict(run=run,q=data,nav=nav,value=load(i['draft']),result=result,ref=ref,now=now())
 
 
 def batch_review(c,ids):
@@ -549,7 +564,8 @@ def api(op):
             return dict(banks=allrows(c,'select * from banks order by id desc'),
                 files=allrows(c,'select id,name,b,state,checked,subject,subject_reason,(select count(*) from pages where f=files.id) as total from files order by id desc'),
                 questions=listing(c),types=TYPES,
-                runs=allrows(c,"""select runs.*,count(n) total,count(at) completed from runs join items on r=id group by id order by id desc"""),
+                runs=allrows(c,"""select runs.*,count(n) total,case when mode=? then sum(seen) else count(at) end completed
+                    from runs join items on r=id group by id order by id desc""",MEMORY_MODE),
                 history=allrows(c,"select r,n,q,at,json_extract(result,'$.score') score from items where at is not null order by at desc,r desc,n"),
                 connection=engine.public(),remote=bool(engine.current),vision=bool(engine.current.get('vision')))
         if op=='delete-runs':
