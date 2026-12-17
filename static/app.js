@@ -521,8 +521,16 @@ async function single(id){
  const r=await api('new',{id,b:question(id).b,mode:'单题练习'})
  go('practice/'+r.r)
 }
-function resultLabel(s){return s==null?'未评分':s==100?'正确':s?'得分 '+s:'错误'}
-function logList(rows){return rows.map(h=>'<button class="list" onclick="openPast('+h.r+','+h.n+')"><div class="grow"><div class="excerpt">'+esc(question(h.q)?.body||'原图题目')+'</div>'+tiny(date(h.at))+'</div>'+tag(resultLabel(h.score),h.score==null?'':h.score==100?'green':'red')+'</button>').join('')||empty('暂无作答')}
+function verdict(score){
+ if(score==null)return {label:'待核对',title:'暂未判定',color:'',style:'pendingResult',symbol:'circle-help'}
+ if(score===100)return {label:'正确',title:'回答正确',color:'green',style:'good',symbol:'check'}
+ if(score===0)return {label:'错误',title:'回答错误',color:'red',style:'bad',symbol:'x'}
+ return {label:'部分正确',title:'部分正确',color:'orange',style:'partial',symbol:'minus'}
+}
+function logList(rows){return rows.map(h=>{
+ const v=verdict(h.score)
+ return '<button class="list" onclick="openPast('+h.r+','+h.n+')"><div class="grow"><div class="excerpt">'+esc(question(h.q)?.body||'原图题目')+'</div>'+tiny(date(h.at))+'</div>'+tag(v.label,v.color)+'</button>'
+}).join('')||empty('暂无作答')}
 function historyOf(id){pop('作答历史',logList(S.history.filter(x=>x.q==id)))}
 let targetN
 function openPast(r,n){targetN=n;go('practice/'+r)}
@@ -572,9 +580,9 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.10'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.11'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
- card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>关闭服务后，复制整个 data 文件夹即可备份原始资料、题库和学习记录。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已评分作答次数计算，部分得分计为未完全正确。'))
+ card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>关闭服务后，复制整个 data 文件夹即可备份原始资料、题库和学习记录。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')
 }
 let availableUpdate=null,noticeDismissed=false,updateDownload=null,manualCheck=false

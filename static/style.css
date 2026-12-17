@@ -138,6 +138,16 @@ fieldset{padding:0;border:0;margin:0;min-width:0}
 .feedback{padding:16px 20px;background:#f3f7ff;border-radius:12px}
 .feedback h3:first-child{margin-top:0}.feedback.good{background:#effbf6}.feedback.bad{background:#fff4f3}
 .feedback pre{color:var(--ink);background:#ffffffb0}
+.feedback:has(.verdict){margin-top:16px;border-left:4px solid currentColor}
+.feedback.good{color:#087654;--signal:#09805c}
+.feedback.bad{color:#bd2934;--signal:#cf3241}
+.feedback.partial{background:#fff6e5;color:#934806;--signal:#aa580b}
+.feedback.pendingResult{color:var(--blue);--signal:#426ac8}
+.feedback .verdict{display:flex;align-items:center;gap:11px;scroll-margin-block:28px}
+.feedback .verdict h3{font-size:21px;font-weight:700;line-height:1.4;margin:0}
+.verdict>span{display:grid;place-items:center;width:34px;height:34px;background:var(--signal);color:white;border-radius:50%}
+.verdict svg{stroke-width:3}
+.verdict+small,.verdict+.tag{margin-top:10px}
 .memoryChoices{display:grid;gap:7px;margin:0 0 20px}
 .memoryChoices>div{border:1px solid var(--line);border-radius:9px;padding:10px 14px;white-space:pre-wrap}
 .memory:has(#memoryToggle[aria-expanded=true]) .correctOption{border-color:var(--green);color:var(--green);background:color-mix(in srgb,var(--green) 7%,var(--surface));font-weight:600}

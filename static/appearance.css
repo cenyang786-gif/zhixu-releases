@@ -105,6 +105,8 @@ html[data-theme=dark]{
 [data-theme=dark] .chart{background:repeating-linear-gradient(0deg,transparent 0,transparent 39px,var(--line) 40px)}
 [data-theme=dark] #runSubject,[data-theme=dark] :is(.badge,.blue,.feedback,.drop,.drop button){color:#a3c6ff;background:#203756;border-color:var(--edge)}
 [data-theme=dark] :is(.green,.good,.feedback.good,.kpSource){background:#143d37;color:#7ae1bd;border-color:#285449}
+[data-theme=dark] .feedback.partial{background:#46331e;color:#ffc275}
+[data-theme=dark] .feedback:has(.verdict){border-left-color:currentColor}
 [data-theme=dark] :is(.kpSource h3,.kpSource .kpTitle){color:#7ae1bd}
 [data-theme=dark] :is(.orange,.notice,.warn,.reviewStatus,.numbers .marked){background:#46331e;color:#ffc275}
 [data-theme=dark] #scanNote{color:#ffc275}

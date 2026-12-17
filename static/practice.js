@@ -124,7 +124,11 @@ async function move(op,n){
   const data=await api('session',{r,n:n??here,op,value})
   if(data.run.done&&activeRunId===r)activeRunId=0
   if(memory&&op==='end-practice'&&route==='practice'&&bid==r)return leave()
-  if(route=='practice'&&bid==r){draw(data);if(n!=null||op==='end-practice'||op==='resume-practice')window.scrollTo(0,0)}
+  if(route=='practice'&&bid==r){
+   draw(data)
+   if(n!=null||op==='end-practice'||op==='resume-practice')window.scrollTo(0,0)
+   if(op==='submit')$('.verdict')?.scrollIntoView({block:'nearest'})
+  }
  }finally{
   busy=false;clearTimeout(wait)
   if($('#work'))$('#work').inert=false
@@ -144,7 +148,9 @@ function inputArea(q,v,locked){
 function feedback(ref,result){
  let points=''
  if(result?.points)for(const [k,v] of Object.entries(result.points))points+='<p>'+esc(k)+' · '+esc(Array.isArray(v)?v.join('、'):v)+'</p>'
- const src=ref.source,score=result?.score,kp=ref.knowledge_source||current.q.knowledge_source
+ const src=ref.source,kp=ref.knowledge_source||current.q.knowledge_source
+ const v=result&&verdict(result.score)
+ const note=result?.score==null?(result?.note===ref.status?'':result?.note):result.points?'AI 辅助核对，请对照原文复核。':''
  const closeBtn=!result&&!current.run.done&&!current.run.deadline?button('收起',"move('hide')",'x','plain'):''
  const headRow=title=>closeBtn?'<div class="row between"><h3>'+title+'</h3>'+closeBtn+'</div>':'<h3>'+title+'</h3>'
  const answerBlock=(ref.answer||ref.image)?
@@ -152,9 +158,9 @@ function feedback(ref,result){
   headRow(link(esc(ref.status),'edit('+current.q.id+')','file-search'))+(ref.suggestions||[]).map(a=>'<pre>候选答案 · '+esc(a)+'</pre>').join('')+'<p>'+(ref.status=='答案待确认'?'已提取 '+(ref.candidates_count||1)+' 条候选答案，尚未在导入报告中确认。':'暂未匹配到本题答案，可对照原件补录答案或上传答案图片。')+' '+link('修改答案','openAnswerEditor()','pencil')+' '+link('导入报告',"go('report/"+current.q.file+"')",'file-search')+'</p>'
  const kpBlock=(ref.generated||current.q.generated||kp)?
   '<div class="kpSource"><h3>题目来源知识点</h3>'+(current.q.topic?'<p class="kpTitle">知识点：'+esc(current.q.topic)+'</p>':'')+(kp?'<pre>'+esc(kp)+'</pre>':'')+'</div>':''
- return '<div class="feedback '+(score==null?'':score==100?'good':'bad')+'">'+
- (result?'<h3>'+(score==null?'作答已记录':score==100?'回答正确 · 100 分':score==0?'回答错误 · 0 分':'部分正确 · '+score+' 分')+'</h3>'+tiny(esc(result.note))+
- (result.checks?.map((ok,i)=>tag('第 '+(i+1)+' 空 '+(ok?'✓':'×'),ok?'green':'red')).join('')||'')+points:'')+
+ return '<div class="feedback '+(v?.style||'')+'">'+
+ (result?'<div class="verdict" role="status"><span aria-hidden="true">'+icon(v.symbol,22)+'</span><h3>'+v.title+'</h3></div>'+
+ (note?tiny(esc(note)):'')+(result.checks?.map((ok,i)=>tag('第 '+(i+1)+' 空 '+(ok?'✓':'×'),ok?'green':'red')).join('')||'')+points:'')+
  answerBlock+
  (ref.analysis?'<h3>解析</h3><pre>'+esc(ref.analysis)+'</pre>':'')+
  kpBlock+
@@ -178,8 +184,8 @@ function practiceReport(nav){
  const wrong=graded.filter(i=>i.score<100),correct=graded.length-wrong.length,left=nav.length-submitted.length
  return card('本轮练习报告',
   '<div class="row wrap">'+tag('已提交 '+submitted.length+' / '+nav.length,'blue')+tag('正确 '+correct,'green')+
-  tag('未完全正确 '+wrong.length,wrong.length?'red':'')+tag('未评分 '+(submitted.length-graded.length))+tag('未提交 '+left)+'</div>'+
-  '<p>正确率 '+pct(correct,graded.length)+'　'+tiny('仅统计已评分题目，部分得分计入未完全正确。')+'</p>'+
+  tag('未完全正确 '+wrong.length,wrong.length?'red':'')+tag('待核对 '+(submitted.length-graded.length))+tag('未提交 '+left)+'</div>'+
+  '<p>正确率 '+pct(correct,graded.length)+'　'+tiny('仅统计已判定的题目，部分正确计入未完全正确。')+'</p>'+
   (wrong.length?'<div class="row wrap">回看错题 '+wrong.map(i=>link('第 '+(i.n+1)+' 题',"move('read',"+i.n+')')).join('')+'</div>':'')+
   (left?tiny('未提交的答案已保留，可在学习记录中继续本轮。'):''),
   left?primary('继续本轮',"move('resume-practice')",'play'):'')
@@ -395,7 +401,7 @@ async function openAnswerEditor(){
  const src=q.source||{}
  ansEditState={aimage:src.image||null,aimage_data:null,clear_crop:false,preview:src.image?'/answer-image/'+src.image:(current.ref?.image||'')}
  pop('自定义修改答案','<p class="excerpt">'+esc(q.body||'图形题')+'</p>'+
-  (item.run.mode===memoryMode?tiny('保存后，背题和练习将使用新答案。已提交的客观题可能重新计分，上传的原文件保持不变。'):'')+
+  (item.run.mode===memoryMode?tiny('保存后，背题和练习将使用新答案。已提交的客观题可能重新判定对错，上传的原文件保持不变。'):'')+
   (q.status=='答案待确认'?[...new Set((q.candidates||[]).map(a=>a.answer).filter(Boolean))].map(a=>'<label class="row"><input type="radio" name="suggestedAnswer" value="'+esc(a)+'" onchange="document.querySelector(\'#customAns\').value=this.value"><span>'+esc(a)+'</span></label>').join(''):'')+
   field('标准答案','<textarea id="customAns"  rows="4" placeholder="输入自定义标准答案（多空填空题请用中文分号 ； 分隔）">'+esc(q.answer||'')+'</textarea>')+
   field('解析 / 补充说明（可选）','<textarea id="customExplain" rows="3" placeholder="可填写解题思路或补充笔记">'+esc(q.analysis||'')+'</textarea>')+

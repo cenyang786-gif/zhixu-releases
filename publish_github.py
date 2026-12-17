@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后退出并重启即可。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n- 修复结束做题、结束背题后，首页和导航栏自动提醒另一轮旧练习的问题。\n- 临时离开时仍可一键返回当前练习。以前的进度和草稿保留在「学习记录」中，计时中的考试仍会提醒。'
+    notes+='\n\n- 单题反馈改用绿色对勾和红色叉号突出对错，答题页和作答历史不再显示单题分数。\n- 部分正确和暂未判定单独提示。保留逐空核对、答案解析、正确率、错题统计和模拟考试总分。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes
