@@ -13,7 +13,7 @@ def wait_for(fn,timeout=50):
     raise AssertionError('timeout: '+fn.__name__)
 
 with tempfile.TemporaryDirectory() as folder:
-    with zipfile.ZipFile(root/'dist/知序刷题-1.3.13-Windows-x64.zip') as z:z.extractall(folder)
+    with zipfile.ZipFile(root/'dist/知序刷题-1.3.14-Windows-x64.zip') as z:z.extractall(folder)
     place=Path(folder)/'知序刷题'
     exe=place/'知序刷题.exe'
     # Use the unmodified previous updater and launcher.
@@ -66,6 +66,7 @@ with tempfile.TemporaryDirectory() as folder:
         time.sleep(2)
         code,state=update('state')
         assert not state['pending'] and state['version']==json.loads((root/'update-channel.json').read_text())['version'],state
+        assert update('progress')[1]['phase']=='idle'
         assert (place/'data/backups'/('before-'+state['version']+'.sqlite3')).exists()
         print('PASS real restart, signed update, backup and one new desktop',state['version'])
     finally:

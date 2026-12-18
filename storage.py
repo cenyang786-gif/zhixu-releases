@@ -6,7 +6,7 @@ import grade,documents,extract,word_import,engine,subjects,knowledge
 import updates
 # Legacy launchers load the updater before replacing files on disk. Pick up
 # the just-verified support module on the first start after such an upgrade.
-if not hasattr(updates,'diagnostics'):
+if not hasattr(updates,'download_progress'):
     import importlib
     importlib.reload(updates)
 diagnostics=updates.diagnostics

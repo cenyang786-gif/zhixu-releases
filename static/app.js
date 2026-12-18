@@ -125,7 +125,7 @@ function resumeBanner(){
  return '<div class="resumeBar"><div class="row grow"><span class="liveDot"></span><div class="grow"><b>正在'+(r.mode===memoryMode?'背题':r.deadline?'考试':'做题')+' · '+esc(label)+'</b>'+tiny(esc(runTitle(r)||'')+' · 第 '+(r.pos+1)+' / '+r.total+' 题（'+(r.mode===memoryMode?'已看':'已答')+' '+r.completed+' 题）')+'</div></div>'+primary(r.mode===memoryMode?'返回背题':'返回做题',"go('practice/"+r.id+"')",'arrow-left')+'</div>'
 }
 function head(title,actions='',sub=''){
- return resumeBanner()+'<header><div class="row">'+button('','toggleMenu()','menu','mobile plain')+'<div><h1>'+title+'</h1>'+sub+'</div></div><div class="row wrap">'+actions+'</div></header>'
+ return resumeBanner()+'<header><div class="row">'+button('','toggleMenu()','menu','mobile plain')+'<div><h1>'+title+'</h1>'+sub+'</div></div><div class="row wrap">'+(updateRoutes.includes(route)?'<span id="updateShortcutSlot">'+updateShortcut()+'</span>':'')+actions+'</div></header>'
 }
 function empty(s,ic='inbox',action=''){return '<div class="empty">'+icon(ic,32)+'<span>'+s+'</span>'+action+'</div>'}
 function card(title,content,action=''){return '<section><div class="row between title"><h2>'+title+'</h2>'+action+'</div>'+content+'</section>'}
@@ -192,6 +192,10 @@ function sidebar(){
 function init(){
  window.addEventListener('resize',alignNav)
  setTimeout(checkAtStartup,1500)
+ setInterval(checkAtStartup,10*60*1000)
+ window.addEventListener('online',checkAtStartup)
+ window.addEventListener('focus',resumeUpdateCheck)
+ document.addEventListener('visibilitychange',resumeUpdateCheck)
  window.addEventListener('hashchange',()=>{if(route=='practice'){clearTimeout(autoSave);cache()}render()})
  document.addEventListener('click',e=>{const img=e.target.closest('img.original');if(img&&img.src&&!img.closest('.frame'))openZoom(img.src)})
  window.addEventListener('pagehide',()=>{
@@ -622,39 +626,78 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.14'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.15'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')
 }
-let availableUpdate=null,noticeDismissed=false,updateDownload=null,manualCheck=false
-let restarting=false
+let availableUpdate=null,noticeDismissed=false,updateDownload=null,restarting=false
+let checking=null,lastChecked=0,checkEpoch=0,restartTimer,updateMessageShown=false,remindAfter=0
+const updateDialog=$('#updateDialog')
+const updateRoutes=['home','banks','bank','history','all','favorites','master','focus','wrong']
+function updateShortcut(){
+ if(!availableUpdate||!updateRoutes.includes(route))return ''
+ const text=availableUpdate.pending?'更新已下载，查看重启选项':'有新版本，查看下载更新'
+ return '<button class="updateShortcut" aria-label="'+text+'" title="'+text+'" onclick="openUpdateNotice()">'+icon(availableUpdate.pending?'circle-check-big':'download',19)+'</button>'
+}
+function openUpdateNotice(){
+ noticeDismissed=false
+ showUpdateNotice()
+ $('#updateNotice .primary')?.focus({preventScroll:true})
+}
+function canRestart(){
+ if(busy||modal.open||importDraft||supportDialog.open||route==='ai')return '请先保存当前输入并完成操作，再到设置中重启。'
+ if(S.files.some(pending))return '正在导入资料，请完成后再重启。'
+ if(S.runs.some(r=>!r.done&&r.deadline>Date.now()/1000))return '模拟考试还在进行，请交卷后再重启。'
+ return ''
+}
+function deferRestart(reason=''){
+ clearInterval(restartTimer)
+ if(restarting)return
+ updateDialog.close()
+ dismissUpdate()
+ if(route==='settings')updatePanel('state')
+ say(reason||'更新已就绪，下次打开知序时生效。')
+}
 async function restartUpdate(btn){
  if(restarting)return
- if(modal.open||importDraft||busy)return say('请先保存并关闭编辑窗口，等待当前操作完成。')
+ clearInterval(restartTimer)
+ const blocked=canRestart()
+ if(blocked)return deferRestart(blocked)
  restarting=true
  btn.disabled=true
  btn.textContent='正在重启…'
+ if(updateDialog.open){
+  $('#transferTitle').textContent='正在重启知序'
+  $('#transferHint').textContent='正在保存进度，稍后会自动打开新版。'
+  $('#transferLater').disabled=true
+ }
+ function failed(message){
+  restarting=false
+  updateDialog.close()
+  showUpdateNotice(message)
+  if(route==='settings')updatePanel('state')
+  say(message)
+ }
  try{
   clearTimeout(autoSave)
   if(route==='practice')cache()
-  await saving
-  await api('update',{action:'restart'})
-  setTimeout(()=>{restarting=false;btn.disabled=false;btn.textContent='立即重启';say('如未重启，请手动关闭并重新打开知序。')},12000)
- }catch(e){
-  restarting=false
-  btn.disabled=false
-  btn.textContent='立即重启'
-  say(e.message||'请手动重启知序')
- }
+  await Promise.all([saving,savingAppearance])
+  const state=await api('update',{action:'restart'})
+  if(!state.restarting)throw Error('请检查更新状态。')
+  setTimeout(()=>failed('如未重启，请手动关闭并重新打开知序。'),15000)
+ }catch(e){failed(e.message||'请手动重启知序。')}
 }
 function restartButton(){return primary('立即重启','restartUpdate(this)','refresh-cw')}
 function showUpdateNotice(error=''){
  const u=availableUpdate
  document.body.classList.toggle('hasUpdate',!!u)
+ const slot=$('#updateShortcutSlot')
+ if(slot)slot.innerHTML=updateShortcut()
  let box=$('#updateNotice')
- if(!u||noticeDismissed||!['home','banks','bank','history','all','favorites','master','focus','wrong'].includes(route)){
+ if(!u||noticeDismissed||!updateRoutes.includes(route)){
   box?.remove()
+  if(slot&&u)paint()
   return
  }
  if(!box){
@@ -665,9 +708,9 @@ function showUpdateNotice(error=''){
   document.body.appendChild(box)
  }
  const heading=u.pending?'更新已就绪':'发现新版本 '+esc(u.latest)
- const message=u.pending?(u.desktop?'下载和校验完成，重启后自动安装。':'保存作答，退出所有知序窗口并重新打开，即可完成更新。'):
+ const message=u.pending?(u.desktop?'下载和校验完成，重启后自动安装。':'请退出知序服务并重新打开，完成更新。'):
    u.full?'本次需要下载完整版，请在设置中查看升级说明。':
-   '更新包约 '+Math.ceil(u.size/1024)+' KB，重启后生效。题库和学习记录会保留。'
+   '更新包约 '+Math.ceil(u.size/1024)+' KB。'+(u.desktop?'校验后自动重启，可稍后重启。':'重启后生效。')+'题库和进度会保留。'
  box.innerHTML='<div class="row">'+badge(u.pending?'circle-check-big':'download',u.pending?'green':'blue')+
   '<div class="grow"><h2>'+heading+'</h2>'+tiny(esc(error)||message)+'</div></div>'+
   '<div class="row noticeActions">'+(u.pending?(u.desktop?button('稍后重启','dismissUpdate()','','plain')+restartButton():primary('知道了','dismissUpdate()')):
@@ -675,55 +718,140 @@ function showUpdateNotice(error=''){
    updateDownload?'<button disabled>正在下载并校验…</button>':primary(error?'重试下载':'下载更新','downloadFromNotice()','download')))+'</div>'
  paint()
 }
-function dismissUpdate(){noticeDismissed=true;showUpdateNotice()}
+function dismissUpdate(){noticeDismissed=true;remindAfter=Date.now()+60*60*1000;showUpdateNotice()}
 function rememberUpdate(u){
- if(u.newer||u.pending)availableUpdate=u
- else if(u.newer===false)availableUpdate=null
+ if(u.newer||u.pending){
+  if(u.latest!==availableUpdate?.latest||!!u.pending!==!!availableUpdate?.pending||Date.now()>=remindAfter)noticeDismissed=false
+  availableUpdate=u
+ }else if(u.newer===false)availableUpdate=null
  showUpdateNotice()
 }
-async function checkAtStartup(){
- if(manualCheck)return
- try{
-  const state=await api('update',{action:'state'})
-  if(manualCheck||!state.repo)return
-  const result=state.pending?state:await api('update',{action:'check'})
-  if(!manualCheck){
+function checkAtStartup(){
+ if(checking||updateDownload||restarting||availableUpdate?.pending||updateDialog.open)return
+ const epoch=checkEpoch
+ lastChecked=Date.now()
+ checking=(async()=>{
+  try{
+   const state=await api('update',{action:'state'})
+   if(!updateMessageShown&&state.message){
+    updateMessageShown=true
+    say(state.message)
+   }
+   if(epoch!==checkEpoch||!state.repo)return
+   const result=state.pending?state:await api('update',{action:'check'})
+   if(epoch!==checkEpoch||updateDownload)return
    rememberUpdate(result)
-   if(route==='settings'&&availableUpdate)updatePanel('state')
-  }
- }catch{
-  // Offline startup is normal. Manual checks still surface connection errors.
+   if(route==='settings'&&!$('#updateRepo')&&availableUpdate)updatePanel('state')
+  }catch{
+   // A failed background check must never interrupt study.
+  }finally{checking=null}
+ })()
+ return checking
+}
+function resumeUpdateCheck(){
+ if(!document.hidden&&Date.now()-lastChecked>=60000)checkAtStartup()
+}
+function showTransfer(u){
+ updateDialog.innerHTML='<div class="transferHead">'+badge('download')+
+  '<div class="grow"><h2 id="transferTitle">正在准备更新</h2>'+tiny('知序刷题　'+esc(u.version)+' → '+esc(u.latest))+'</div></div>'+
+  '<div class="row between transferStats"><span id="transferStatus" role="status">正在连接更新源</span><b id="transferPercent"></b></div>'+
+  '<progress id="transferBar" max="100" aria-label="更新下载进度"></progress>'+
+  '<div class="row between transferInfo"><small id="transferBytes"></small><small id="transferSource"></small></div>'+
+  '<p id="transferHint">'+(u.desktop?'校验通过后将自动重启知序，你可以选择稍后重启。':'校验通过后请手动重启服务。')+'</p>'+
+  '<div id="transferActions" class="row wrap"></div>'
+ if(!updateDialog.open)updateDialog.showModal()
+ updateDialog.oncancel=e=>{
+  e.preventDefault()
+  if(!updateDownload&&!restarting)deferRestart()
  }
+ paint()
+}
+function transferProgress(p){
+ const phase=p.phase
+ if(!['connecting','downloading','verifying','staging','ready'].includes(phase))return
+ const total=p.total||0,received=Math.min(p.received||0,total)
+ const percent=total?Math.min(received===total?100:99,Math.round(received*100/total)):0
+ const bar=$('#transferBar')
+ if(!bar)return
+ $('#transferStatus').textContent=({connecting:'正在连接更新源',downloading:'正在下载',verifying:'正在校验更新包',staging:'正在准备安装',ready:'下载和校验完成'})[phase]
+ if(phase==='connecting'||!total)bar.removeAttribute('value')
+ else bar.value=percent
+ $('#transferPercent').textContent=total?percent+'%':''
+ const size=n=>(n/1024).toFixed(1)+' KB'
+ $('#transferBytes').textContent=total?size(received)+' / '+size(total):''
+ $('#transferSource').textContent=p.source||''
+}
+function readyToRestart(){
+ const reason=canRestart()
+ if(reason)return deferRestart(reason)
+ $('#transferTitle').textContent='更新已就绪'
+ $('#transferActions').innerHTML='<button id="transferLater" onclick="deferRestart()">稍后重启</button>'+restartButton()
+ $('#transferLater').focus()
+ paint()
+ let remaining=3
+ const tick=()=>{
+  $('#transferHint').textContent=remaining+' 秒后自动重启，题库和学习进度会保留。'
+  if(remaining--===0)restartUpdate($('#transferActions .primary'))
+ }
+ restartTimer=setInterval(tick,1000)
+ tick()
 }
 async function downloadFromNotice(){
- if(!availableUpdate||updateDownload)return
- const version=availableUpdate.latest
- updateDownload=api('update',{action:'download',version})
- showUpdateNotice()
+ if(!availableUpdate||availableUpdate.full||updateDownload||restarting||updateDialog.open)return
+ const u=availableUpdate
+ if(u.pending)return
+ checkEpoch++
+ showTransfer(u)
+ updateDownload=api('update',{action:'download',version:u.latest})
+ const job=updateDownload
+ let timer
+ const pollProgress=async()=>{
+  try{
+   const p=await api('update',{action:'progress'})
+   if(job===updateDownload&&p.version===u.latest){
+    transferProgress(p)
+    $('#transferTitle').textContent=p.phase==='connecting'?'正在准备更新':p.phase==='downloading'?'正在下载更新':'正在校验更新'
+   }
+  }catch{/* The download request reports its own errors. */}
+  if(job===updateDownload)timer=setTimeout(pollProgress,180)
+ }
+ timer=setTimeout(pollProgress,80)
  try{
-  const result=await updateDownload
+  const result=await job
+  if(!result.pending)throw Error('未能确认下载完成，请重试。')
   updateDownload=null
   rememberUpdate(result)
   if(route==='settings')updatePanel('state')
+  const total=result.size||u.size
+  transferProgress({phase:'ready',received:total,total,source:result.source||u.source})
+  if(result.desktop)readyToRestart()
+  else{
+   updateDialog.close()
+   say('更新已下载，请退出服务并重新打开知序。')
+  }
  }catch(e){
   updateDownload=null
+  updateDialog.close()
   showUpdateNotice(e.message)
- }
+  if(route==='settings')updatePanel('state')
+  say(e.message||'更新未完成，请重试。')
+ }finally{clearTimeout(timer)}
 }
-async function updatePanel(action,version){
+async function updatePanel(action){
+ if(action==='download')return downloadFromNotice()
  const box=$('#updateBox')
  if(!box)return
  const repo=$('#updateRepo')?.value.trim()||''
  const old=box.innerHTML
- if(action!=='state')manualCheck=true
- box.textContent=action=='download'?'正在下载并校验签名…':action=='check'?'正在检查可用更新…':'正在读取版本信息…'
+ if(action!=='state'){checkEpoch++;lastChecked=Date.now()}
+ box.textContent=action=='check'?'正在检查可用更新…':'正在读取版本信息…'
  try{
-  const r=action==='state'&&updateDownload?await updateDownload:action==='state'&&availableUpdate?availableUpdate:await api('update',{action,repo,version})
+  const r=action==='state'&&updateDownload?await updateDownload:action==='state'&&availableUpdate?availableUpdate:await api('update',{action,repo})
   rememberUpdate(r)
   if(!box.isConnected)return
   const base=r.repo?'https://github.com/'+r.repo+'/releases/latest':''
   const linkToFull='<a class="btn" target="_blank" rel="noopener noreferrer" href="'+esc(r.fullUrl)+'">下载完整版</a>'
-  let message=r.message||'启动时自动检查新版，仅访问公开发布文件，不上传题库和 AI 配置。'
+  let message=r.message||'启动时和运行期间每 10 分钟检查新版，不上传题库和 AI 配置。'
   let controls=button('检查更新',"updatePanel('check')",'refresh-cw')
   if(!r.repo){
    message='尚未配置更新源。首次使用请填写发布者提供的 GitHub 仓库地址，通过签名验证后自动保存。'
@@ -733,8 +861,8 @@ async function updatePanel(action,version){
    if(r.desktop)message='更新已下载并通过校验。点击立即重启，知序会关闭当前窗口、安装更新并自动重新打开。也可以稍后再重启。'
    controls=tag('重启后生效','green')+(r.desktop?restartButton():'')
   }else if(r.newer){
-   message='发现新版本 '+r.latest+(r.full?'，运行环境已变化，请下载完整包覆盖升级。':'，更新包约 '+Math.ceil(r.size/1024)+' KB。')
-   controls=r.full?linkToFull:primary('下载更新',"updatePanel('download','"+r.latest+"')",'download')
+   message='发现新版本 '+r.latest+(r.full?'，运行环境已变化，请下载完整包覆盖升级。':'，更新包约 '+Math.ceil(r.size/1024)+' KB。'+(r.desktop?'校验成功后将自动重启，可稍后重启。':''))
+   controls=r.full?linkToFull:primary('下载更新','downloadFromNotice()','download')
   }else if(action=='check')message='当前已是最新版本。'
   box.innerHTML='<div class="row wrap">'+tag('当前版本 '+esc(r.version),'blue')+(base?'<a target="_blank" rel="noopener noreferrer" href="'+esc(base)+'">'+'GitHub</a>':'')+(r.gitee?'<a target="_blank" rel="noopener noreferrer" href="https://gitee.com/'+esc(r.gitee)+'/releases">Gitee</a>':'')+'</div><p>'+esc(r.source?'本次线路 · '+r.source+'　':r.gitee?'Gitee 优先，GitHub 备用。':'')+esc(message)+'</p><div class="row wrap">'+controls+'</div>'
   paint()

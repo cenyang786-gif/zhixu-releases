@@ -6,6 +6,19 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
 LOCK=threading.Lock()
+# Readers must not wait behind the download lock. Only the thread holding
+# LOCK writes snapshots, and no file contents or URLs are exposed to the UI.
+_progress_lock=threading.Lock()
+_progress=dict(phase='idle')
+
+def download_progress():
+    with _progress_lock:return dict(_progress)
+
+def _publish(phase,**fields):
+    with _progress_lock:
+        if phase=='connecting':_progress.clear()
+        _progress.update(phase=phase,**fields)
+
 CONFIG='update-channel.json'
 PENDING='.zhixu-pending'
 GITEE='szg66666/zhixu-releases'
@@ -42,9 +55,11 @@ def read_url(url,limit):
             if response.status_code==404:raise ValueError('未找到更新文件，请检查仓库地址及最新公开版本。')
             response.raise_for_status()
             buf=bytearray()
-            for part in response.iter_content(65536):
+            patch=url.endswith('/zhixu-patch.zip')
+            for part in response.iter_content(16384 if patch else 65536):
                 buf.extend(part)
                 if len(buf)>limit:raise ValueError('更新文件超出大小限制')
+                if patch:_publish('downloading',received=len(buf),total=limit)
             return bytes(buf)
 
 def verify(raw,cfg):
@@ -98,6 +113,7 @@ def lookup(repo,source,cfg):
 def get_release(repo,cfg,wanted=None):
     verified=None
     for source in sources(repo):
+        if wanted:_publish('connecting',version=wanted,source=source,received=0)
         try:
             raw,info,prefix=lookup(repo,source,cfg)
             if wanted is None:
@@ -107,7 +123,9 @@ def get_release(repo,cfg,wanted=None):
                 continue
             if info['version']!=wanted or info['runtime']!=cfg['runtime'] or version(wanted)<=version(cfg['version']):continue
             asset='zhixu-patch.zip'
+            _publish('downloading',received=0,total=info['size'])
             blob=read_url(prefix+asset,info['size']) if source=='Gitee' else fetch(repo,asset,info['size'])
+            _publish('verifying',received=len(blob))
             validate(info,blob)
             return source,raw,info,prefix,blob
         except Exception:
@@ -122,8 +140,9 @@ def state():
                 message=globals().get('notice',''))
 
 def request_update(data):
+    action=data.get('action')
+    if action=='progress':return download_progress()
     with LOCK:
-        action=data.get('action')
         if action=='state':return state()
         if action=='restart':return restart_desktop()
         cfg=config()
@@ -144,15 +163,20 @@ def request_update(data):
             if action=='check':
                 return dict(**state(),newer=newer,latest=info['version'],size=info['size'],full=full,source=source,fullUrl=prefix+'zhixu-windows-x64.zip')
             if not newer or full or info['version']!=data.get('version'):raise ValueError('可用版本已变化，请重新检查更新。')
+            _publish('staging')
             with tempfile.TemporaryDirectory(dir=ROOT) as temp:
                 folder=Path(temp)/'pending'
                 folder.mkdir()
                 (folder/'manifest').write_bytes(raw)
                 (folder/'patch').write_bytes(blob)
                 folder.rename(ROOT/PENDING)
-            return dict(**state(),source=source)
-        except ValueError:raise
+            _publish('ready')
+            return dict(**state(),source=source,latest=info['version'],size=info['size'])
+        except ValueError:
+            if action=='download':_publish('failed')
+            raise
         except Exception as exc:
+            if action=='download':_publish('failed')
             if diagnostics.permission_error(exc):raise
             raise ValueError('无法获取更新，请检查网络连接和软件目录写入权限。') from exc
 

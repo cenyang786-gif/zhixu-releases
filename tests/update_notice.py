@@ -60,6 +60,8 @@ with tempfile.TemporaryDirectory() as folder:
         expect(page.locator('#updateBox')).to_contain_text('发现新版本 1.3.5')
         page.get_by_role('button',name='首页',exact=True).click()
         expect(box).to_have_count(0)
+        page.locator('.updateShortcut').click()
+        expect(box).to_be_visible()
         page.reload()
         expect(box).to_be_visible()
         page.set_viewport_size(dict(width=390,height=844))
@@ -75,6 +77,11 @@ with tempfile.TemporaryDirectory() as folder:
         box.get_by_text('稍后重启').click()
         page.set_viewport_size(dict(width=1300,height=880))
         page.get_by_role('button',name='设置',exact=True).click()
+        page.locator('#updateBox').get_by_role('button',name='立即重启',exact=True).click()
+        expect(page.locator('#toast')).to_contain_text('模拟考试还在进行')
+        assert 'restart' not in calls
+        with app.db(True) as c:c.execute('update runs set done=1 where id=?',(r,))
+        page.evaluate('render(true)')
         page.locator('#updateBox').get_by_role('button',name='立即重启',exact=True).click()
         page.wait_for_timeout(250)
         assert calls.count('restart')==1

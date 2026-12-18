@@ -505,7 +505,7 @@ function bindBoard(v){
  canvas.onpointerup=canvas.onpointercancel=()=>{active=false;changed()}
 }
 window.addEventListener('keydown',e=>{
- if(route!='practice'||!current||busy||modal.open||$('#supportDialog')?.open||e.altKey||e.metaKey||e.isComposing)return
+ if(route!='practice'||!current||busy||modal.open||$('#updateDialog')?.open||$('#supportDialog')?.open||e.altKey||e.metaKey||e.isComposing)return
  const el=document.activeElement
  const inText=el&&(el.tagName=='TEXTAREA'||el.tagName=='SELECT'||el.isContentEditable||(el.tagName=='INPUT'&&!['radio','checkbox','button','submit'].includes(el.type)))
  const {run,q,nav,result,ref}=current,n=run.pos,total=nav.length,exam=!!run.deadline,ty=S.types.indexOf(q.type)
