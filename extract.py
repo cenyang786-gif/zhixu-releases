@@ -397,6 +397,120 @@ def parse(pages,fid,progress=lambda *_:None,use_ai=True):
     return dict(questions=qs,keys=[c for c in keys if id(c) not in owned],issues=issues,
         detected=len(heads|suspect),ai=len(hints),failed=failed,numbered=sum(bool(NUM.match(s)) for _,s in lines))
 
+def template_parts(pages):
+    """Number the transcript once. Adjacent context may finish a stem but cannot start a new one."""
+    lines=[]
+    for page,(text,mode) in enumerate(pages,1):
+        if '失败' in mode:raise ValueError(f'第 {page} 页{mode}，请检查图片识别设置后重试')
+        for line in text.splitlines():
+            if line.strip():
+                for k in range(0,len(line),2400):
+                    lines.append([len(lines)+1,page,line[k:k+2400]])
+    if not lines:raise ValueError('没有读到文字，请检查原件或图片识别设置')
+    keys=[]
+    size=0
+    for line in reversed(lines):
+        if re.match(r'^\s*(?:[一二三四五六七八九十]+[、.])?【?(?:参考|标准|正确)?答案(?:汇总|与解析)?】?\s*[:：]?\s*(?:$|(?=\d+[.、:：]))',line[2]):
+            keys=lines[line[0]-1:]
+            break
+        size+=len(line[2])
+        if size>2600:break
+    parts=[]
+    start=0
+    heading=''
+    while start<len(lines):
+        stop=start
+        size=count=0
+        hint=heading
+        while stop<len(lines):
+            text=lines[stop][2]
+            if stop>start and (size+len(text)>3000 or stop-start>=70 or (count>=10 and NUM.match(text))):break
+            if NUM.match(text):count+=1
+            heading=heading_type(text) or heading
+            size+=len(text)
+            stop+=1
+        end=stop
+        while end<min(len(lines),stop+14) and size+len(lines[end][2])<=4800:
+            size+=len(lines[end][2])
+            end+=1
+        context=lines[start:end]+[line for line in keys if line[0]>end]
+        parts.append(dict(lines=context,first=start+1,last=stop,hint=hint))
+        start=stop
+    return parts
+
+def template_answer(lines,start,key,ty,value):
+    """Keep a candidate only when its cited source supports it."""
+    if not value or not key:return ''
+    quote=lines[key][1]
+    ref=EXP.split(ANS.split(quote)[-1])[0].strip()
+    if ty in TYPES[:3]:
+        # Bind a numbered answer to this question, not to a neighbour on the same line.
+        number=NUM.match(lines[start][1])
+        keys=re.findall(r'(?:^|\s)(\d+)[.、:：)）]\s*([A-Ha-hＡ-Ｈ]+|正确|错误|对|错|√|×|✓|✗)(?=\s|$|[,，;；。])',ref)
+        if keys:
+            matches=[v for n,v in keys if number and n==number[1]]
+            if len(matches)!=1:return ''
+            ref=matches[0]
+        elif ANS.search(quote) is None:
+            inline=[m.group() for m in INLINE.finditer(quote)]
+            if len(inline)==1:ref=inline[0]
+        if ty==TYPES[2]:
+            truth=truth_value(value)
+            if truth is None or truth_value(ref)!=truth:return ''
+            return '正确' if truth else '错误'
+        letters=selection_letters(value)
+        return letters if letters and selection_letters(ref)==letters else ''
+    def compact(s):return re.sub(r'\s+','',unicodedata.normalize('NFKC',s))
+    evidence=compact(ref)
+    parts=[compact(s) for s in re.split('[;；]',value)] if ty==TYPES[3] else [compact(value)]
+    if not all(parts):return ''
+    for n in range(key+1,key+30):
+        if n not in lines or len(evidence)>=sum(map(len,parts))+12:break
+        line=lines[n][1]
+        if NUM.match(line) or EXP.match(line) or ANS.match(line):break
+        evidence+=compact(line)
+    pos=0
+    for part in parts:
+        found=evidence.find(part,pos)
+        if found<0:return ''
+        pos=found+len(part)
+    return value
+
+def organize_part(part,subject):
+    """Build untrusted drafts only. Display source lines from the transcript, never generated quotes."""
+    first,last=part['first'],part['last']
+    lines={n:(p,text) for n,p,text in part['lines']}
+    prompt=engine.load_prompt('extraction/template',types='、'.join(TYPES))
+    text=f'题干起始行范围 {first} 至 {last}，上文题型 {part.get("hint","")}，指定学科 {subject}\n'
+    text+='\n'.join(f'{n}|{value}' for n,(_,value) in lines.items())
+    records=engine.ask(prompt,text,budget=8192).get('questions')
+    if not isinstance(records,list):raise engine.CloudError('未收到题目列表，请重试本段')
+    drafts=[]
+    for r in records:
+        if not isinstance(r,dict):raise engine.CloudError('题目格式不完整，请重试本段')
+        def field(key):
+            s=r.get(key)
+            return s.strip() if isinstance(s,str) else ''
+        start,end,key=r.get('start'),r.get('end'),r.get('key')
+        if type(start)!=int or start not in lines or not field('stem'):
+            raise engine.CloudError('题干或原文定位缺失，请重试本段')
+        if not first<=start<=last:continue
+        if type(end)!=int or end not in lines or end<start:end=start
+        opts=r.get('options') or []
+        if not isinstance(opts,list) or len(opts)>8 or not all(isinstance(s,str) for s in opts):
+            raise engine.CloudError('选项格式异常或超过 A 至 H，请核对原件')
+        ty=field('type')
+        ty=ty if ty in TYPES else type_name(ty) or TYPES[-1]
+        warning=field('warning')
+        if type(key)!=int or key not in lines:key=0
+        value=template_answer(lines,start,key,ty,field('answer'))
+        if not value:warning='未找到能对应的答案，请对照原文补填或跳过。'+warning
+        row=dict(学科=subject or field('subject'),题型=ty,题干=field('stem'),标准答案=value,
+                 解析=field('analysis'),章节=field('chapter'),知识点=field('topic'))
+        row.update({'选项'+k:v.strip() for k,v in zip('ABCDEFGH',opts)})
+        drafts.append(dict(row=row,start=start,end=end,key=key,warning=warning))
+    return sorted(drafts,key=lambda q:q['start'])
+
 def direct_answer(q):
     if q.get('num') or len(q['candidates'])!=1 or q.get('generated'):return False
     a=q['candidates'][0]

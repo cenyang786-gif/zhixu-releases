@@ -63,6 +63,8 @@ def init():
         pragma journal_mode=WAL;
         create table if not exists appearance(id integer primary key check(id=1),theme text not null,nav text not null);
         create table if not exists banks(id integer primary key autoincrement,name text,time int);
+        create table if not exists recycle(id integer primary key autoincrement,b int not null,kind text not null,
+            title text not null,name text not null,created int not null,amount int not null,data text not null);
         create table if not exists files(id integer primary key autoincrement,b int references banks on delete cascade,name text,path text,state text,report text default '{}',checked int default 0);
         create table if not exists pages(f int references files on delete cascade,p int,txt text,mode text,primary key(f,p));
         create table if not exists questions(id integer primary key autoincrement,b int references banks on delete cascade,f int references files on delete cascade,data text,fav int default 0,focus int default 0,wrong int default 0,master int default 0,streak int default 0,due int default 0);
@@ -88,6 +90,8 @@ def init():
         migrate_subjects(c)
         if 'shuffle_options' not in {row[1] for row in c.execute('pragma table_info(runs)')}:
             c.execute('alter table runs add column shuffle_options integer not null default 0')
+        if 'option_order' not in {row[1] for row in c.execute('pragma table_info(items)')}:
+            c.execute('alter table items add column option_order text')
         # Only repair deterministic footer suffixes. Leave manual answers untouched.
         for row in allrows(c,"select id,data from questions where json_extract(data,'$.type') in (?,?)",*TYPES[:2]):
             q=load(row['data'])
@@ -253,6 +257,9 @@ def read_template(path,fid):
     """Validate the complete file before any questions are committed."""
     rows=documents.template_rows(path)
     if rows is None:return None
+    return validate_template(rows,fid)
+
+def validate_template(rows,fid):
     options=documents.OPTION_FIELDS
     def signature(row):
         return tuple(row.get(k,'').strip() for k in documents.TEMPLATE_FIELDS)
@@ -408,14 +415,38 @@ def mixed_runs(c,b):
 
 def compact_runs(c,affected):
     for r_id in affected:
-        rem=[x[0] for x in c.execute('select q from items where r=? order by n',(r_id,))]
+        rem=list(c.execute('select n,q from items where r=? order by n',(r_id,)))
         if not rem:
             c.execute('delete from runs where id=?',(r_id,))
         else:
+            # Preserve the selected question when earlier items were removed.
+            # If the selected one is gone, continue with the next surviving item.
+            pos=get(c,'runs',r_id)['pos']
+            new_pos=min(sum(n<pos for n,_ in rem),len(rem)-1)
             c.execute('update items set n=n+1000000 where r=?',(r_id,))
-            for new_n,qid in enumerate(rem):
+            for new_n,(_,qid) in enumerate(rem):
                 c.execute('update items set n=? where r=? and q=?',(new_n,r_id,qid))
-            c.execute('update runs set pos=min(pos,?) where id=?',(len(rem)-1,r_id))
+            c.execute('update runs set pos=? where id=?',(new_pos,r_id))
+
+def deletion_key(q):
+    # The original file stays available for source references. Keep only a digest
+    # of the source identity so re-parsing does not resurrect matching questions.
+    content='template' if q.get('template') else q.get('knowledge_source') or q.get('body','')
+    key=[q.get('page'),q.get('num'),content]
+    return hashlib.sha256(dump(key).encode()).hexdigest()
+
+def omit_deleted(qs,old_report,report):
+    removed=old_report.get('deleted_keys',{})
+    if not removed:return qs
+    report['deleted_keys']=removed
+    remaining=removed.copy()
+    kept=[]
+    for q in qs:
+        key=deletion_key(q)
+        if remaining.get(key,0):remaining[key]-=1
+        else:kept.append(q)
+    report['deleted_count']=len(qs)-len(kept)
+    return kept
 
 def reparse_file(fid):
     def progress(s):
@@ -437,6 +468,7 @@ def reparse_file(fid):
             report['verified']=load(f['report']).get('verified',0)
         else:
             qs,report=parse_material(f,pages,progress,f['subject'])
+        qs=omit_deleted(qs,load(f['report']),report)
         with db(True) as c:
             b=get(c,'files',fid)['b']
             existing=allrows(c,'select id,data from questions where f=? order by id',fid)

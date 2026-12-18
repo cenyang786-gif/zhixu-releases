@@ -70,7 +70,10 @@ for mode in ['顺序全量','随机全量','错题优先全量','模拟考试','
     for n in range(3):
         page=req('session',r=run,n=n)
         assert page['q']['subject']=='虚拟化' and len(page['nav'])==3
-    if mode=='模拟考试':assert not page['ref']
+    if mode=='模拟考试':
+        assert not page['ref']
+        assert '交卷' in req('bank',act='delete',b=b,err=True)['error']
+        pending_exam=run
 for label,answer in [('软件工程','正确'),('软件体系结构','错误')]:
     row=next(q for q in rows if q['subject']==label)
     assert req('detail',id=row['id'])['answer']==answer
@@ -90,6 +93,7 @@ req('subject',q=q['id'],name='')
 req('subject',f=q['file'],name='测试学科')
 assert req('new',b=b,mode='错题重做',subject='测试学科')
 req('subject',f=q['file'],name='')
+req('session',r=pending_exam,op='finish')
 req('bank',act='delete',b=b)
 print('all modes, isolation, matching, file/question moves OK')
 srv=make_server('127.0.0.1',0,app.app,threaded=True)

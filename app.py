@@ -94,7 +94,7 @@ def download_template(fmt):
     return send_file(io.BytesIO(documents.template_file(fmt)),as_attachment=True,
                      download_name=documents.TEMPLATE_TITLE+'.'+fmt)
 
-def stage_file(f,folder):
+def copy_upload(f,folder):
     name=Path(f.filename).name
     check(Path(name).suffix.lower()[1:] in documents.FORMATS,'不支持该文件格式')
     path=folder/(uuid.uuid4().hex+Path(name).suffix.lower())
@@ -103,12 +103,61 @@ def stage_file(f,folder):
         while chunk:=f.read(1024*1024):
             digest.update(chunk)
             out.write(chunk)
+    return name,path,digest.hexdigest()
+
+def stage_file(f,folder):
+    name,path,digest=copy_upload(f,folder)
     try:
         template=read_template(path,0)
         if request.form.get('template_only')=='1' and not template:
             raise documents.TemplateError('无法确认模板结构。请保留下载文件的标题、字段名和格式，或关闭「只按模板导入」。')
     except documents.TemplateError as exc:raise ValueError(name+' · '+str(exc)) from exc
-    return name,path,digest.hexdigest()
+    return name,path,digest
+
+@app.post('/upload/organize')
+def organize_upload():
+    # Read from a disposable copy. No bank, file or question records until final confirmation.
+    with upload_slots,tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        f=request.files.get('files')
+        check(f is not None,'请选择资料')
+        name,path,_=copy_upload(f,Path(folder))
+        with db() as c:known=subject_names(c,request.form.get('b',0))
+        rows=documents.template_rows(path)
+        if rows is not None:
+            drafts=[]
+            examples=documents.template_examples()
+            for i,(label,row) in enumerate(rows,1):
+                if not any(s.strip() for s in row.values()):continue
+                if any(all(row.get(k,'').strip()==ex.get(k,'').strip() for k in documents.TEMPLATE_FIELDS) for ex in examples):continue
+                source=documents.template_text(row)
+                drafts.append(dict(row=row,start=1,end=1,key=0,warning='',lines=[[1,i,label+'\n'+source]]))
+            check(drafts,'只读到模板示例，请替换为自己的题目')
+            return dict(drafts=drafts,suggested=subjects.infer(name,known=known)[0])
+        check(engine.current,'请先在「连接 AI」配置云端模型')
+        parts=extract.template_parts(documents.pages(path))
+        sample='\n'.join(line for _,_,line in parts[0]['lines'])
+        return dict(parts=parts,suggested=subjects.infer(name,sample,known)[0])
+
+def checked_rows(d):
+    rows=d.get('rows')
+    check(isinstance(rows,list) and rows,'请先逐题确认需要导入的题目')
+    for row in rows:
+        check(isinstance(row,dict) and all(k in documents.TEMPLATE_FIELDS and isinstance(v,str) for k,v in row.items()),'题目字段有误')
+        check(all(len(v)<=32767 and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f]',v) for v in row.values()),'单个字段超过 Excel 长度限制或含控制字符，请修改')
+    _,report=validate_template([(f'第 {i} 题',row) for i,row in enumerate(rows,1)],0)
+    check(len(report['questions'])==len(rows),'请移除空题和未修改的模板示例')
+    return rows,report['questions']
+
+@app.post('/templates/confirmed')
+def confirmed_template():
+    rows,expected=checked_rows(request.get_json())
+    data=documents.template_file('xlsx',rows)
+    with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        path=Path(folder)/'confirmed.xlsx'
+        path.write_bytes(data)
+        _,report=read_template(path,0)
+        check(report['questions']==expected,'生成模板与已确认内容不一致，已停止导入')
+    return send_file(io.BytesIO(data),as_attachment=True,download_name='已核对题目.xlsx')
 
 @app.post('/upload/file')
 def upload_file():
@@ -238,12 +287,38 @@ def answer_image(name):
     p=ROOT/'answer_images'/name
     if not p.is_file():abort(404)
     return send_file(p,mimetype='image/png')
+def validate_rect(rect):
+    check(isinstance(rect,list) and len(rect)==4 and all(type(x) in (int,float) and 0<=x<=1 for x in rect)
+          and rect[0]<rect[2] and rect[1]<rect[3],'请在原图上重新框选文字')
+
 def crop_image(c,f,p,rect):
-    check(isinstance(rect,list) and len(rect)==4 and all(0<=x<=1 for x in rect) and rect[0]<rect[2] and rect[1]<rect[3])
+    validate_rect(rect)
     im=documents.preview(ROOT/get(c,'files',f)['path'],p)
     im=im.crop(tuple(round(v*(im.width if i%2==0 else im.height)) for i,v in enumerate(rect)))
+    check(im.width and im.height,'选区太小，请重新框选')
     im.thumbnail((1500,1500))
     return 'data:image/png;base64,'+base64.b64encode(to_png(im).read()).decode()
+
+def extract_region(d):
+    f,p,rect=d.get('f'),d.get('p'),d.get('rect')
+    check(type(f) is int and type(p) is int and p>0)
+    validate_rect(rect)
+    cloud=d.get('cloud') is True
+    with db() as c:
+        page(c,f,p)
+        path=ROOT/get(c,'files',f)['path']
+        if cloud:pic=crop_image(c,f,p,rect)
+    if cloud:
+        text=engine.ask('仅逐字转录图中文字，保留换行、选项字母及符号，不解题或推测。无文字时返回空字符串。返回 {"text":"原文"}。',
+                        '转录选区',[pic]).get('text')
+        check(isinstance(text,str) and text.strip(),'未识别出文字，请重新框选或手动填写')
+    else:
+        text=documents.region_text(path,p,rect)
+        if not text.strip() or '\ufffd' in text:return dict(needs_vision=True)
+    value=re.sub(r'^\s*(?:【(?:标准|参考|正确)?答案】\s*[:：]?|(?:标准|参考|正确)?答案\s*[:：])\s*','',text).strip()
+    check(value,'请框选答案内容，当前只选中了标题')
+    if d.get('type') in TYPES[:2]:value=extract.selection_letters(value) or value
+    return dict(text=value)
 def page(c,f,p):
     rows=allrows(c,'select * from pages where f=? and p=?',f,p)
     check(rows,'找不到这一页')
@@ -496,7 +571,7 @@ def assess(c,i,q,exam):
     else:res=grade.grade(q,user,pics)
     return {**res,**ref}
 
-def shuffled_choices(run,q,data):
+def shuffled_choices(c,run,item,q,data,entering):
     # Each row keeps its original key for drafts and grading. Only the visible
     # label changes. Question IDs survive navigation and reordering the run.
     opts=data['options']
@@ -508,12 +583,17 @@ def shuffled_choices(run,q,data):
         return
     movable=[i for i,t in enumerate(texts) if not re.search(r'以上|上述|前述|上列|下列各项|\b(?:above|below)\b',t,re.I)]
     if len(movable)<2:return
-    order=movable.copy()
-    rng=random.Random(f"{run['id']}:{run['started']}:{data['id']}")
-    rng.shuffle(order)
-    if order==movable:
-        i,j=rng.sample(range(len(order)),2)
-        order[i],order[j]=order[j],order[i]
+    # Keep the mapping while answering. Re-entering the question samples uniformly
+    # from all safe permutations except the last one, even for two movable options.
+    order=load(item['option_order']) if item['option_order'] else []
+    if sorted(order)!=movable:
+        order=movable
+        entering=True
+    if entering:
+        previous=order
+        while order==previous:
+            order=random.sample(movable,len(movable))
+        c.execute('update items set option_order=? where r=? and q=?',(dump(order),run['id'],item['q']))
     positions=list(range(len(opts)))
     for dest,src in zip(movable,order):positions[dest]=src
     data['display_options']=[[opts[src][0],opts[dest][0]+'. '+texts[src]] for dest,src in enumerate(positions)]
@@ -531,6 +611,9 @@ def session(d):
         count=c.execute('select count(*) from items where r=?',(r,)).fetchone()[0]
         check(0<=n<count)
         i=item()
+        if op in ('draft','submit','end-practice') and d.get('q') is not None:
+            check(i['q']==d['q'],'练习中的题目已变更，请重新打开本轮练习')
+        entering=(op=='read' and n!=run['pos']) or op in ('reset-item','reset-run')
         rec=get(c,'questions',i['q'])
         q=load(rec['data'])
         expired=exam and now()>=run['deadline']
@@ -562,6 +645,7 @@ def session(d):
             if op=='shuffle-options' and not exam:
                 check(isinstance(d.get('enabled'),bool),'请选择是否打乱选项')
                 c.execute('update runs set shuffle_options=? where id=?',(d['enabled'],r))
+                if not d['enabled']:c.execute('update items set option_order=null where r=?',(r,))
             if not exam and op=='end-practice':
                 if not memory and not i['result'] and 'value' in d:
                     c.execute('update items set draft=? where r=? and n=?',(dump(d['value']),r,n))
@@ -603,6 +687,7 @@ def session(d):
                     ordered=[x for x in rows if not x['answered']]+[x for x in rows if x['answered']]
                     n=0
                 else:raise ValueError('未知排序方式')
+                entering=ordered[n]['q']!=cur_qid
                 c.execute('update items set n=n+1000000 where r=?',(r,))
                 for idx,row in enumerate(ordered):
                     c.execute('update items set n=? where r=? and q=?',(idx,r,row['q']))
@@ -650,7 +735,7 @@ def session(d):
             ref=disclosed(c,q) if has_memory_answer(q) else None
         else:
             ref=result or (disclosed(c,q) if i['shown'] and not exam else None)
-        shuffled_choices(run,q,data)
+        shuffled_choices(c,run,i,q,data,entering)
         if ref and q['type'] in TYPES[:2] and (memory or 'display_options' in data):
             ref['letters']=grade.choice_key(ref['answer'],data['options'])
         return dict(run=run,q=data,nav=nav,value=load(i['draft']),result=result,ref=ref,now=now())
@@ -687,13 +772,221 @@ def batch_review(c,ids):
             elif pending:
                 setq(c,row['id'],q)
                 result['confirmed']+=1
-        if not rows or report.get('detected',0)>len(rows)+len(report.get('excluded',[])) or report.get('failed'):
+        if not rows or report.get('detected',0)>len(rows)+len(report.get('excluded',[]))+report.get('deleted_count',0) or report.get('failed'):
             result['remaining'].append(dict(file=fid,reason='请检查识别数量或解析提示'))
         if len(result['remaining'])==before:
             report['batch_checked']=True
             c.execute("update files set checked=1,state='已核对',report=? where id=?",(dump(report),fid))
             result['checked']+=1
     return result
+
+def archive_deletion(c,b,kind,title,ids,files=()):
+    """Keep the rows lost to cascades in the very same transaction as the deletion."""
+    bank=get(c,'banks',b)
+    selected=' in (select value from json_each(?))'
+    saved=dict(questions=allrows(c,'select * from questions where id'+selected,ids),
+               last_edit=allrows(c,'select * from last_edit where q'+selected,ids),
+               merged=allrows(c,'select * from merged where q'+selected+' or kept'+selected,ids,ids),
+               items=allrows(c,'select * from items where q'+selected+' order by r,n',ids),
+               prior_attempts=allrows(c,'select * from prior_attempts where q'+selected+' order by id',ids))
+    if kind=='bank':saved['banks']=[bank]
+    if files:
+        saved['files']=files
+        saved['pages']=allrows(c,'select * from pages where f'+selected,dump([f['id'] for f in files]))
+    runs=dump(sorted({i['r'] for i in saved['items']}))
+    saved['runs']=allrows(c,'select * from runs where id'+selected+' or b=?',runs,b if kind=='bank' else None)
+    check(not any(r['deadline'] and not r['done'] for r in saved['runs']),'含有正在进行的模拟考试，请交卷后再删除')
+    # Neighbours keep restored items in order even if several batches are undone out of order.
+    order=defaultdict(list)
+    for r,q in c.execute('select r,q from items where r'+selected+' order by r,n',(runs,)):
+        order[str(r)].append(q)
+    saved['order']=order
+    return put(c,'recycle',b=b,kind=kind,title=title,name=bank['name'],amount=len(saved['questions']),
+               created=now(),data=dump(saved))
+
+def trash_container(c,b,fid=None):
+    whole=fid is None
+    files=allrows(c,'select * from files where b=?',b) if whole else [get(c,'files',fid)]
+    check(all(f['state'] in ('已核对','待核对','解析失败') for f in files),'资料正在处理，请完成后重试')
+    ids=dump([q for q, in c.execute('select id from questions where b=? and (? is null or f=?)',(b,fid,fid))])
+    trash_id=archive_deletion(c,b,'bank' if whole else 'file','整个题库' if whole else '资料 · '+files[0]['name'],ids,files)
+    if whole:
+        affected=mixed_runs(c,b)
+        c.execute('delete from banks where id=?',(b,))
+    else:
+        affected=[r for r, in c.execute('select distinct r from items where q in (select id from questions where f=?)',(fid,))]
+        c.execute('delete from files where id=?',(fid,))
+        match(c,b)
+    compact_runs(c,affected)
+    return dict(b=b,trashId=trash_id)
+
+def restore_runs(c,saved):
+    by_run=defaultdict(dict)
+    for item in saved['items']:by_run[item['r']][item['q']]=item
+    for run in saved['runs']:
+        rid=run['id']
+        live=c.execute('select * from runs where id=?',(rid,)).fetchone()
+        if not live:put(c,'runs',**run)
+        existing=[q for q, in c.execute('select q from items where r=? order by n',(rid,))]
+        current=existing[live['pos']] if live and 0<=live['pos']<len(existing) else None
+        missing=by_run[rid]
+        original=saved['order'].get(str(rid),[])
+        # Preserve any later reordering, draft edits, completions and position on the live run.
+        following=defaultdict(list)
+        anchor=None
+        remaining=set(existing)
+        for q in original:
+            if q in remaining:anchor=q
+            elif q in missing:following[anchor].append(q)
+        order=following[None]
+        for q in existing:
+            order.append(q)
+            order.extend(following[q])
+        c.execute('update items set n=-n-1 where r=?',(rid,))
+        for n,q in enumerate(order):
+            if q in missing:put(c,'items',**{**missing[q],'n':n})
+            else:c.execute('update items set n=? where r=? and q=?',(n,rid,q))
+        if order:
+            pos=order.index(current) if current is not None else min(run['pos'],len(order)-1)
+            c.execute('update runs set pos=? where id=?',(pos,rid))
+    for attempt in saved['prior_attempts']:
+        # This table does not use AUTOINCREMENT. A later attempt can own the old ID.
+        attempt.pop('id')
+        put(c,'prior_attempts',**attempt)
+
+def restore_deletion(c,entry):
+    saved=load(entry['data'])
+    b=entry['b']
+    if entry['kind']!='bank':
+        check(c.execute('select 1 from banks where id=?',(b,)).fetchone(),'请先在回收站恢复原题库')
+    if entry['kind'] not in ('bank','file'):
+        removed=defaultdict(list)
+        for row in saved['questions']:removed[row['f']].append(deletion_key(load(row['data'])))
+        for fid,keys in removed.items():
+            f=c.execute('select * from files where id=? and b=?',(fid,b)).fetchone()
+            check(f,'请先在回收站恢复原资料')
+            check(f['state'] in ('已核对','待核对','解析失败'),'资料正在处理，请完成后重试')
+            report=load(f['report'])
+            counts=report.get('deleted_keys',{})
+            for key in keys:
+                if counts.get(key,0)>1:counts[key]-=1
+                else:counts.pop(key,None)
+            report['deleted_count']=max(0,report.get('deleted_count',0)-len(keys))
+            c.execute('update files set report=? where id=?',(dump(report),fid))
+    # A bank may have been merged into another one since this entry was created.
+    for table in ('banks','files','pages','questions','last_edit'):
+        for row in saved.get(table,[]):
+            if row.get('b') is not None:row['b']=b
+            put(c,table,**row)
+    for run in saved['runs']:
+        if run['b'] is not None:run['b']=b
+    for link in saved['merged']:
+        c.execute('''insert or ignore into merged(q,kept) select ?,?
+                     where exists(select 1 from questions where id=?)
+                     and exists(select 1 from questions where id=?)''',(link['q'],link['kept'])*2)
+    restore_runs(c,saved)
+    if entry['kind']=='file':match(c,b)
+    c.execute('delete from recycle where id=?',(entry['id'],))
+    return dict(b=b,restored=entry['amount'])
+
+def purge_deletion(c,entry):
+    saved=load(entry['data'])
+    files={f['id'] for f in saved.get('files',[])}
+    def pictures(payload):
+        return {img for t in ('questions','last_edit') for row in payload[t]
+                if (img:=(load(row['data']).get('source') or {}).get('image')) and IMG_NAME.fullmatch(str(img))}
+    images=pictures(saved)
+    if entry['kind']=='bank':
+        check(not c.execute('select 1 from recycle where b=? and id!=?',(entry['b'],entry['id'])).fetchone(),
+              '该题库还有单独删除的资料或题目。请先处理这些记录，或恢复题库。')
+    if files or images:
+        for b,data in c.execute('select b,data from recycle where id!=?',(entry['id'],)):
+            if not images and (not files or b!=entry['b']):continue
+            other=load(data)
+            check(not any(q['f'] in files for q in other['questions']),'这份资料还有单独删除的题目。请先处理这些记录，或恢复资料。')
+            if images:images.difference_update(pictures(other))
+    if images:
+        images.difference_update(r[0] for r in c.execute("""select json_extract(data,'$.source.image') from questions
+            union select json_extract(data,'$.source.image') from last_edit"""))
+    # Only app-created copies in the local data directory may be removed.
+    paths=set()
+    for f in saved.get('files',[]):
+        if not re.fullmatch(r'[a-f0-9]{32}\.[a-z0-9]+',f['path']):continue
+        path=ROOT/f['path']
+        if not c.execute('select 1 from files where path=?',(path.name,)).fetchone():
+            paths.update((path,path.with_suffix('.pdf')))
+    c.execute('delete from recycle where id=?',(entry['id'],))
+    c.commit()
+    failed=False
+    for path in paths|{ROOT/'answer_images'/name for name in images}:
+        try:path.unlink(missing_ok=True)
+        except OSError as exc:
+            diagnostics.record(logging.WARNING,'recycle file cleanup failed',exc)
+            failed=True
+    return dict(cleanupFailed=failed)
+
+def delete_questions(c,d):
+    """Preview and commit use the same bank-scoped selection under a write lock."""
+    b,kind=d.get('b'),d.get('kind')
+    check(type(b) is int and b>0 and kind in ('question','subject','type','selected'),'请选择要删除的范围')
+    name=get(c,'banks',b)['name']
+    subject,ty,qid=d.get('subject'),d.get('type'),d.get('id')
+    check(d.get('action') in ('preview','delete'))
+    query="""select q.id,q.f,q.data,f.name,f.state,m.kept,coalesce(nullif(q.subject_override,''),f.subject) subject
+        from questions q join files f on f.id=q.f left join merged m on m.q=q.id
+        where q.b=? and f.b=q.b """
+    if kind=='selected':
+        chosen=d.get('ids')
+        check(subject is None and ty is None and qid is None)
+        check(isinstance(chosen,list) and chosen and all(type(i) is int and i>0 for i in chosen)
+              and len(chosen)==len(set(chosen)),'请勾选要删除的题目')
+        rows=allrows(c,query+'and m.q is null and q.id in (select value from json_each(?)) order by q.id',b,dump(chosen))
+        check(len(rows)==len(chosen),'部分题目已变化或不属于当前题库，请刷新后重新勾选')
+        title='勾选的题目'
+    else:
+        check('ids' not in d)
+        check(isinstance(subject,str) and subject.strip() and subject!='*','请选择具体学科')
+        check((kind=='subject' and ty is None) or (kind!='subject' and ty in TYPES),'请选择具体题型')
+        check((kind=='question' and type(qid) is int and qid>0) or (kind!='question' and qid is None))
+        rows=allrows(c,query+"""and coalesce(nullif(q.subject_override,''),f.subject)=?
+            and (? is null or json_extract(q.data,'$.type')=?)
+            and (? is null or (q.id=? and m.q is null)) order by q.id""",b,subject,ty,ty,qid,qid)
+        title=subject+' · '+(ty or '整门学科')
+    check(rows,'没有符合条件的题目，请刷新题库')
+    check(all(r['state'] in ('已核对','待核对','解析失败') for r in rows),'相关资料正在处理，请完成后重试')
+    ids=dump([r['id'] for r in rows])
+    affected=allrows(c,"""select distinct r.id,r.done,r.deadline from items i join runs r on r.id=i.r
+        where i.q in (select value from json_each(?))""",ids)
+    check(not any(r['deadline'] and not r['done'] for r in affected),'所选题目正在模拟考试中，请交卷后再删除')
+    attempts=c.execute('select count(*) from attempt_history where q in (select value from json_each(?))',(ids,)).fetchone()[0]
+    restored=c.execute("""select count(*) from merged where kept in (select value from json_each(?))
+        and q not in (select value from json_each(?))""",(ids,ids)).fetchone()[0]
+    signature=hashlib.sha256(dump([b,name,kind,subject,ty,attempts,restored,sorted(r['id'] for r in affected)]).encode())
+    for row in rows:signature.update(dump([row['id'],row['subject'],row['data'],row['kept']]).encode())
+    if d['action']=='preview':
+        samples=[]
+        for r in (rows if kind=='selected' else rows[:8]):
+            q=load(r['data'])
+            samples.append(dict(id=r['id'],subject=r['subject'],body=extract.display_body(q)[:160],file=r['name'],page=q.get('page',1),type=q['type']))
+        return dict(token=signature.hexdigest(),name=name,count=len(rows),attempts=attempts,samples=samples,
+                    runs=len(affected),copies=sum(r['kept'] is not None for r in rows),restored=restored)
+    check(d.get('token')==signature.hexdigest(),'题目或作答记录已变化，请重新预览后再删除')
+    if kind in ('question','selected'):
+        first=extract.display_body(load(rows[0]['data'])).strip().replace('\n',' ')
+        if first:title+=' · '+first[:24]+('…' if len(first)>24 or len(rows)>1 else '')
+    trash_id=archive_deletion(c,b,kind,title,ids)
+    removed=defaultdict(list)
+    for row in rows:removed[row['f']].append(deletion_key(load(row['data'])))
+    for fid,keys in removed.items():
+        report=load(get(c,'files',fid)['report'])
+        counts=report.setdefault('deleted_keys',{})
+        for key in keys:counts[key]=counts.get(key,0)+1
+        report['deleted_count']=report.get('deleted_count',0)+len(keys)
+        c.execute('update files set report=? where id=?',(dump(report),fid))
+    count=c.execute('delete from questions where b=? and id in (select value from json_each(?))',(b,ids)).rowcount
+    check(count==len(rows),'题目数量已变化，已取消删除')
+    compact_runs(c,[r['id'] for r in affected])
+    return dict(deleted=count,trashId=trash_id)
 
 @app.post('/api/<op>')
 def api(op):
@@ -727,6 +1020,17 @@ def api(op):
         with db() as c:known=subject_names(c,d.get('b'))
         return dict(labels=[subjects.infer(name,known=known)[0] for name in d['names']])
     if op=='connection':return engine.configure(d)
+    if op=='region-text':return extract_region(d)
+    if op=='organize-part':
+        part=d.get('part')
+        check(isinstance(part,dict) and type(part.get('first')) is int and type(part.get('last')) is int
+              and isinstance(part.get('lines'),list) and part['lines']
+              and all(isinstance(line,list) and len(line)==3 and type(line[0]) is int and type(line[1]) is int
+                      and isinstance(line[2],str) for line in part['lines']),'原文分段无效，请重新选择资料')
+        return dict(drafts=extract.organize_part(part,subjects.clean(d.get('subject',''))))
+    if op=='check-template':
+        checked_rows(d)
+        return dict(valid=True)
     if op=='suggest':
         with db() as c:
             q=load(get(c,'questions',d['id'])['data'])
@@ -738,6 +1042,7 @@ def api(op):
     with db(op not in ['state','page','report','history','detail']) as c:
         if op=='state':
             return dict(banks=allrows(c,'select * from banks order by id desc'),
+                trash=allrows(c,'select id,b,kind,name,title,amount,created from recycle order by id desc'),
                 files=allrows(c,'select id,name,b,state,checked,subject,subject_reason,(select count(*) from pages where f=files.id) as total from files order by id desc'),
                 questions=listing(c),types=TYPES,
                 runs=allrows(c,"""select runs.*,count(n) total,case when mode=? then sum(seen) else count(at) end completed
@@ -745,6 +1050,11 @@ def api(op):
                 history=allrows(c,"select r,n,q,at,score,prior from attempt_history order by at desc,r desc,n,prior=0 desc,prior desc"),
                 connection=engine.public(),remote=bool(engine.current),vision=bool(engine.current.get('vision')),
                 log_path=diagnostics.log_path(),support=diagnostics.background_issue())
+        if op=='restore-deletion':return restore_deletion(c,get(c,'recycle',d['id']))
+        if op=='purge-deletion':
+            check(d.get('permanent') is True)
+            return purge_deletion(c,get(c,'recycle',d['id']))
+        if op=='delete-questions':return delete_questions(c,d)
         if op=='delete-runs':
             ids=d.get('ids')
             check(isinstance(ids,list) and ids and all(type(i)==int and i>0 for i in ids),'请选择学习记录')
@@ -781,21 +1091,11 @@ def api(op):
                 dest=d['dest']
                 check(dest!=b)
                 get(c,'banks',dest)
-                for table in ['files','questions','runs']:c.execute('update '+table+' set b=? where b=?',(dest,b))
+                for table in ['files','questions','runs','recycle']:c.execute('update '+table+' set b=? where b=?',(dest,b))
                 c.execute('delete from banks where id=?',(b,))
                 match(c,dest)
                 b=dest
-            if act=='delete':
-                affected=mixed_runs(c,b)
-                paths=[ROOT/f['path'] for f in allrows(c,'select path from files where b=?',b)]
-                imgs=[(load(r['data']).get('source') or {}).get('image') for r in allrows(c,'select data from questions where b=?',b)]
-                c.execute('delete from banks where id=?',(b,))
-                compact_runs(c,affected)
-                c.commit()
-                for file in paths:
-                    file.unlink(missing_ok=True)
-                    file.with_suffix('.pdf').unlink(missing_ok=True)
-                for name in imgs:remove_answer_image(name)
+            if act=='delete':return trash_container(c,b)
             return dict(b=b)
         if op=='page':
             pg=page(c,d['f'],d['p'])
@@ -919,18 +1219,7 @@ def api(op):
             return dict(b=b)
         if op=='delete-file':
             f=get(c,'files',d['f'])
-            check(f['state'] in ('待核对','已核对','解析失败'),'文件正在解析中，请稍后再删除')
-            path=ROOT/f['path']
-            imgs=[(load(r['data']).get('source') or {}).get('image') for r in allrows(c,'select data from questions where f=?',f['id'])]
-            affected=[r[0] for r in c.execute('select distinct i.r from items i join questions q on q.id=i.q where q.f=?',(f['id'],))]
-            c.execute('delete from files where id=?',(f['id'],))
-            compact_runs(c,affected)
-            match(c,f['b'])
-            c.commit()
-            path.unlink(missing_ok=True)
-            path.with_suffix('.pdf').unlink(missing_ok=True)
-            for name in imgs:remove_answer_image(name)
-            return dict(b=f['b'])
+            return trash_container(c,f['b'],f['id'])
     abort(404)
 
 def timer():

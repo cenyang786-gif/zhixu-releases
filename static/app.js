@@ -93,7 +93,7 @@ async function permissionNotice(issue){
 async function api(op,data={}){
  const form=data instanceof FormData
  let r
- try{r=await fetch(form?(op==='file'?'/upload/file':'/upload'):'/api/'+op,{method:'POST',headers:form?{'X-Study':1}:{'X-Study':1,'Content-Type':'application/json'},body:form?data:JSON.stringify(data)})}
+ try{r=await fetch(form?('/upload'+(op?'/'+op:'')):'/api/'+op,{method:'POST',headers:form?{'X-Study':1}:{'X-Study':1,'Content-Type':'application/json'},body:form?data:JSON.stringify(data)})}
  catch(e){void reportFrontendError('request-failed');throw Object.assign(e,{apiError:true})}
  const v=await r.json().catch(()=>({error:'服务返回异常 '+r.status}))
  if(v.code==='permission-denied')await permissionNotice(v)
@@ -211,6 +211,7 @@ async function render(quiet=false){
  clearTimeout(poll);clearInterval(ticker)
  const restore=quiet?null:favoriteNavigation(location.hash.slice(1)||'home')
  if(!quiet){
+  questionSelection=null
   selectedRuns.clear()
   for(const id of restore?.selected||[])selectedRuns.add(id)
   filter=pendingFilter||restore?.filter||{};pendingFilter=null;pageNo=restore?.pageNo||0
@@ -227,6 +228,7 @@ async function render(quiet=false){
  }
  const [path,id]=location.hash.slice(1).split('/')
  route=path||'home';bid=Number(id)
+ updateUndo()
  showUpdateNotice()
  sidebar()
  if(importDraft&&route!='ai'&&importDraft.path===(location.hash.slice(1)||'home'))restoreImport()
@@ -286,16 +288,17 @@ function fileList(files){
  return files.map(f=>'<div class="list fileEntry"><button class="fileTitle grow" onclick="go(\'report/'+f.id+'\')">'+icon('file-text')+'<div class="grow"><div class="excerpt">'+esc(f.name)+'</div>'+tiny(esc(bank(f.b).name)+' · '+pool(f.b).filter(q=>q.file==f.id).length+' 题 · '+esc(f.subject_reason))+'</div>'+tag(f.state,f.checked?'green':pending(f)?'blue':'orange')+'</button>'+button(esc(f.subject),'editSubject('+f.id+')','pencil','subjectEdit')+(!pending(f)?'<button class="plain danger" title="删除此资料" aria-label="删除资料" onclick="deleteFile('+f.id+')">'+icon('trash-2',17)+'</button>':'')+'</div>').join('')||empty('暂无原始资料')
 }
 async function deleteFile(id){
+ if(!Array.isArray(S.trash))return say('请先重启知序，启用回收站后再删除。')
  const f=file(id)
  if(!f)return
- if(!confirm('确认删除资料「'+f.name+'」？该资料下的题目和相关作答记录将一并移除，无法撤销。'))return
+ if(!confirm('将资料「'+f.name+'」及其题目、相关作答记录移入回收站？可以从「我的题库」恢复。'))return
  const res=await api('delete-file',{f:id})
+ notifyDeletion(res.trashId)
  if(route=='report'&&bid==id)go('bank/'+res.b)
  else await render(true)
- say('已删除「'+f.name+'」')
 }
 function banks(){
- main.innerHTML=head('我的题库',button('新建题库','editBank()','plus')+primary('导入资料','upload()','upload'))+card('全部题库 · '+S.banks.length,bankList(S.banks))+card('资料与导入报告',fileList(S.files),batchButton(S.files))
+ main.innerHTML=head('我的题库',trashButton()+button('新建题库','editBank()','plus')+primary('导入资料','upload()','upload'))+card('全部题库 · '+S.banks.length,bankList(S.banks))+card('资料与导入报告',fileList(S.files),batchButton(S.files))
 }
 function bankPage(){
  const b=bank(bid),all=pool(bid)
@@ -310,7 +313,83 @@ function bankPage(){
 }
 function editBank(id){
  const b=bank(id)
- pop(b?'管理题库':'新建题库',field('题库名称',inp('bankName',b?.name))+'<div class="actions">'+primary('保存',"saveBank('"+(b?'rename':'new')+"')")+'</div>'+(b?'<hr>'+field('合并到其他题库',names('dest',S.banks.filter(x=>x.id!=id),0,'选择目标题库'))+'<div class="actions">'+button('合并题库',"saveBank('merge')")+button('重置整个题库进度',"resetBankProgress("+id+",'')",'rotate-ccw','danger')+button('删除题库',"saveBank('delete')",'trash-2','danger')+'</div>':''))
+ const qs=b?pool(id):[]
+ const manage=qs.length?'<hr><div class="row wrap between selectEntry"><div class="grow"><b>只删除部分题目</b>'+tiny('可跨学科、题型和分页勾选。')+'</div>'+primary('批量选择题目','beginSelection('+id+')','list-checks')+'</div><h3>按学科或题型删除</h3><div class="row deleteRange">'+
+  field('学科',sel('deleteSubject',unique(qs,'subject'),filter.subject,'选择学科'))+
+  field('题型','<select id="deleteType"></select>')+'</div>'+
+  '<div class="row between wrap">'+tiny('<span id="deleteCount" role="status"></span>')+
+  '<button class="danger" id="previewDeletion">'+icon('trash-2',16)+'预览删除范围</button></div>':''
+ pop(b?'管理题库':'新建题库',field('题库名称',inp('bankName',b?.name))+'<div class="actions">'+primary('保存',"saveBank('"+(b?'rename':'new')+"')")+'</div>'+
+  (b?manage+'<hr>'+field('合并到其他题库',names('dest',S.banks.filter(x=>x.id!=id),0,'选择目标题库'))+'<div class="actions">'+button('合并题库',"saveBank('merge')")+button('重置整个题库进度',"resetBankProgress("+id+",'')",'rotate-ccw','danger')+'</div>'+
+  '<hr><div class="row between wrap">'+trashButton()+'<details class="bankDanger"><summary>危险操作</summary>'+button('删除整个题库',"saveBank('delete')",'trash-2','danger')+'</details></div>':''))
+ if(!qs.length)return
+ const subject=$('#deleteSubject'),ty=$('#deleteType'),btn=$('#previewDeletion')
+ const scope=()=>qs.filter(q=>q.subject===subject.value&&(ty.value==='*'||q.type===ty.value))
+ function refreshCount(){
+  const count=scope().length
+  btn.disabled=!count
+  $('#deleteCount').textContent=count?'已选 '+count+' 道题 · 保留原始资料':'请选择学科和删除范围'
+ }
+ function refreshTypes(){
+  const rows=qs.filter(q=>q.subject===subject.value)
+  ty.disabled=!rows.length
+  ty.innerHTML='<option value="">选择删除范围</option>'+unique(rows,'type').map(t=>'<option value="'+esc(t)+'">'+esc(t)+' · '+rows.filter(q=>q.type===t).length+' 题</option>').join('')+
+   '<option value="*">全部题型 · 删除整门学科</option>'
+  refreshCount()
+ }
+ subject.onchange=refreshTypes
+ ty.onchange=refreshCount
+ refreshTypes()
+ btn.onclick=()=>previewDeletion({kind:ty.value==='*'?'subject':'type',b:id,subject:subject.value,type:ty.value==='*'?undefined:ty.value},btn)
+}
+function deleteOne(id,btn){
+ const q=question(id)
+ if(q)return previewDeletion({kind:'question',b:q.b,id,subject:q.subject,type:q.type},btn)
+}
+function deleteQuestionLink(id){
+ return button('删除此题','deleteOne('+id+',this)','trash-2','link danger deleteQuestion')
+}
+async function previewDeletion(scope,btn){
+ if(!Array.isArray(S.trash))return say('请先重启知序，启用回收站后再删除。')
+ if(btn.disabled)return
+ const previous=modal.open?[...modal.childNodes]:null,scroll=modal.scrollTop
+ btn.disabled=true
+ let info
+ try{info=await api('delete-questions',{...scope,action:'preview'})}
+ catch(e){say(e.message);return}
+ finally{btn.disabled=false}
+ if(!btn.isConnected||!!previous!==modal.open)return
+ if(scope.kind==='selected'&&(!questionSelection||questionSelection.ids.size!==scope.ids.length||scope.ids.some(id=>!questionSelection.ids.has(id))))return
+ const title={selected:'删除所选题目',subject:'删除整门学科',type:'删除学科下的题型',question:'从题库删除此题'}[scope.kind]
+ const label=scope.kind==='selected'?esc(info.name)+' · 仅删除勾选的 '+info.count+' 题':[info.name,scope.subject,scope.type||'全部题型'].map(esc).join(' · ')
+ const samples=info.samples.map(x=>'<div>'+tiny(esc(x.subject)+' · '+esc(x.type)+' · '+esc(x.file)+' · 第 '+esc(x.page)+' 页')+'<div>'+esc(x.body||'原图题目')+'</div></div>').join('')
+ pop(title,'<p><b>'+label+'</b></p><div class="deleteSamples">'+samples+'</div>'+
+  (info.count>info.samples.length?tiny('仅列出前 '+info.samples.length+' 题，删除范围包含全部 '+info.count+' 题。'):'')+
+  '<p>将删除 <b class="danger">'+info.count+' 道题</b>'+(info.copies?'（含 '+info.copies+' 个已合并副本）':'')+'及对应的收藏、标记和 '+info.attempts+' 条作答记录。'+
+  (info.runs?'涉及 '+info.runs+' 轮学习，空记录会移除。':'')+(info.restored?'范围外的 '+info.restored+' 个合并副本将恢复显示。':'')+
+  '题库和原始资料会保留。<b>删除后可撤销，也可从「我的题库 → 回收站」恢复。</b></p>'+
+  '<div class="actions"><button id="cancelDeletion">取消</button><button class="confirmDeletion" id="confirmDeletion">确认删除 '+info.count+' 题</button></div>')
+ $('#cancelDeletion').onclick=()=>{
+  if(!previous)return modal.close()
+  modal.replaceChildren(...previous)
+  modal.scrollTop=scroll
+  btn.focus({preventScroll:true})
+ }
+ $('#cancelDeletion').focus({preventScroll:true})
+ $('#confirmDeletion').onclick=async e=>{
+  const confirmButton=e.currentTarget
+  confirmButton.disabled=$('#cancelDeletion').disabled=true
+  try{
+   const result=await api('delete-questions',{...scope,action:'delete',token:info.token})
+   notifyDeletion(result.trashId)
+   if(confirmButton.isConnected)modal.close()
+   if(filter.type===scope.type&&scope.kind==='type'&&(!filter.subject||filter.subject===scope.subject))delete filter.type
+   await render(true)
+  }catch(e){
+   if(confirmButton.isConnected)$('#cancelDeletion').disabled=false
+   say(e.message)
+  }
+ }
 }
 async function resetBankProgress(b,subject=''){
  const label=subject?'学科「'+subject+'」':'整个题库「'+(bank(b)?.name||'')+'」'
@@ -322,10 +401,12 @@ async function resetBankProgress(b,subject=''){
  say('已重置'+label+'的刷题进度')
 }
 async function saveBank(act){
+ if(act==='delete'&&!Array.isArray(S.trash))return say('请先重启知序，启用回收站后再删除。')
  const dest=Number($('#dest')?.value)
  if(act=='merge'&&(!dest||!confirm('将资料、题目和学习记录合并到所选题库？')))return
- if(act=='delete'&&!confirm('永久删除这个题库、原始文件、练习记录和考试记录？此操作无法撤销。'))return
+ if(act=='delete'&&!confirm('将整个题库「'+bank(bid).name+'」及其全部资料、题目和记录移入回收站？\n只删几道题请点取消，使用「批量选择题目」。'))return
  const b=await api('bank',{act,b:bid,dest,name:$('#bankName').value})
+ if(act==='delete')notifyDeletion(b.trashId)
  go(act=='delete'?'banks':'bank/'+b.b)
 }
 const importTypes='.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.png,.jpg,.jpeg'
@@ -416,8 +497,10 @@ function templatePanel(){
   '<div class="row between wrap"><b>下载题目模板</b>'+
   '<button class="link" type="button" aria-expanded="false" aria-controls="templateSample" onclick="showTemplate(this)">查看 12 种题型示例</button></div>'+
   '<div class="templateLinks">'+formats.map(([ext,title])=>'<a class="btn" download href="/templates/'+ext+'">'+icon('download',15)+title+'</a>').join('')+'</div>'+
-  '<label class="row"><input type="checkbox" id="templateOnly">只按模板导入，格式不符时停止</label>'+
+  '<label class="row"><input type="checkbox" id="templateOnly" onchange="changeTemplateMode(this)">只按模板导入，格式不符时停止</label>'+
   '<small>规范模板直接读取，不调用 AI。未修改的示例会跳过。</small>'+
+  '<div class="organizeChoice"><label class="row"><input type="checkbox" id="organizeTemplate" onchange="changeTemplateMode(this)">'+icon('sparkles',16)+'让 AI 帮我整理成模板</label>'+
+  '<small>先整理全部资料，再从总览核对题目和答案。可导出 Excel 或导入已确认的题目。</small></div>'+
   '<div id="templateSample" hidden><small>Word 每题一张表，Excel 每题一行，TXT 每题一段。</small>'+field('题型示例',sel('sampleType',S.types,S.types[0],'','sampleOfType()'))+
   '<div id="sampleBody"></div><small>保留模板标题和字段名，未改动的示例会跳过。学科可以逐题填写，上传时手动指定学科将覆盖整份文件。画图题先写作图要点，导入后可补充答案图片。</small></div></section>'
 }
@@ -503,6 +586,7 @@ async function sendFiles(btn){
  for(const el of $$('.courseInput'))data.append('subjects',el.dataset.changed?el.value.trim():'')
  data.append('b',$('#target').value)
  data.append('name',$('#newName').value)
+ if($('#organizeTemplate').checked)return beginTemplateReview(files,data)
  const original=btn.innerHTML,tokens=[]
  let next=0,done=0,failure
  async function worker(){
@@ -580,11 +664,12 @@ function questionPage(){
  main.innerHTML=head(nav.find(x=>x[0]==route)[2],frequent+primary('开始练习',"setup(Number(filter.b)||0,'"+mode+"')",'play'))+'<section id="questions"></section>'
  listQuestions()
 }
-function filterBy(k,v){if(k=='b')filter={};if(k=='subject')filter={b:filter.b};filter[k]=v;pageNo=0;listQuestions()}
+function filterBy(k,v){if(k=='b'){filter={};questionSelection=null}if(k=='subject')filter={b:filter.b};filter[k]=v;pageNo=0;listQuestions()}
 function unique(qs,k){return [...new Set(qs.map(q=>q[k]).filter(Boolean))]}
 function listQuestions(){
  const group=collectionFor(),included=q=>!!q[group.field]
  const allRows=pool(route=='bank'?bid:filter.b).filter(q=>route=='wrong'?q.wrong:group?included(q):true)
+ if(filter.subject&&!allRows.some(q=>q.subject===filter.subject))filter={b:filter.b}
  const rows=scopedQuestions(allRows,filter.subject)
  if(route==='frequent')rows.sort((a,b)=>b.mistakes-a.mistakes)
  const qs=rows.filter(q=>['chapter','type','topic','level'].every(k=>!filter[k]||filter[k]==q[k]||(k==='level'&&filter[k]==='已掌握'&&q.master))&&q.body.toLowerCase().includes((filter.search||'').toLowerCase()))
@@ -597,9 +682,10 @@ function listQuestions(){
  }
  $('#questions').innerHTML='<div class="row wrap filters">'+(route!='bank'?names('bk',group?S.banks.filter(b=>b.id==filter.b||pool(b.id).some(included)):S.banks,filter.b,'全部题库',"filterBy('b',this.value)")+sel('subjectFilter',unique(allRows,'subject'),filter.subject,'全部学科',"filterBy('subject',this.value)"):'')+
  ['type','chapter','topic','level'].map((k,i)=>sel(k,k=='type'?S.types:k=='level'?['未做','不熟悉','重点复习','已掌握']:unique(rows,k),filter[k],['全部题型','全部章节','全部知识点','掌握程度'][i],"filterBy('"+k+"',this.value)")).join('')+
- '<input type="search" id="search" placeholder="搜索题干，回车确认" value="'+esc(filter.search)+'" onchange="filterBy(\'search\',this.value)"></div>'+tiny('共 '+qs.length+' 道题')+
- (qs.length?qs.slice(pageNo*25,pageNo*25+25).map(q=>'<div class="qrow"><div class="row wrap">'+tag(q.subject,'violet')+tag(q.type,'blue')+(q.generated?tag('知识点出题','green'):'')+mistakeTag(q)+(q.master?tag('已掌握','green')+(q.focus?tag('重点复习'):''):tag(q.level))+(q.streak?tiny('连对 '+q.streak+' 次'):'')+reviewStatus(q)+tiny(esc(q.chapter)+(q.topic?' · '+esc(q.topic):''))+'</div><p class="excerpt">'+esc(q.body||'原图题目')+'</p>'+(q.generated&&q.knowledge_source?tiny('来源知识点：'+esc(q.knowledge_source.slice(0,80))+(q.knowledge_source.length>80?'…':'')):'')+tiny(esc(bank(q.b).name)+' · 作答 '+q.attempts+' 次 · 正确 '+q.correct+' · 错误 '+q.errors+(q.last?' · '+date(q.last):''))+
- '<div class="row wrap">'+link('练习',group?'practiceCollection(false,null,'+q.id+')':'single('+q.id+')','play')+link(q.fav?'取消收藏':'收藏','flag('+q.id+',\'fav\')','star')+link(q.focus?'取消标记':'标记不会','flag('+q.id+',\'focus\')','flag')+link(q.master?'取消掌握':'标记已掌握','flag('+q.id+',\'master\')')+link('调整学科','editSubject('+q.file+','+q.id+')')+link('历史','historyOf('+q.id+')')+(q.wrong?link('移出错题本','flag('+q.id+',\'wrong\')'):'')+'</div></div>').join('')+pager(qs.length,'listQuestions()'):empty(group&&!S.questions.some(included)?group.empty:'没有符合条件的题目'))
+ '<input type="search" id="search" placeholder="搜索题干，回车确认" value="'+esc(filter.search)+'" onchange="filterBy(\'search\',this.value)"></div>'+batchTools(qs.length)+
+ (qs.length?qs.slice(pageNo*25,pageNo*25+25).map(q=>questionSelection?batchRow(q):'<div class="qrow"><div class="row wrap">'+tag(q.subject,'violet')+tag(q.type,'blue')+(q.generated?tag('知识点出题','green'):'')+mistakeTag(q)+(q.master?tag('已掌握','green')+(q.focus?tag('重点复习'):''):tag(q.level))+(q.streak?tiny('连对 '+q.streak+' 次'):'')+reviewStatus(q)+tiny(esc(q.chapter)+(q.topic?' · '+esc(q.topic):''))+'</div><p class="excerpt">'+esc(q.body||'原图题目')+'</p>'+(q.generated&&q.knowledge_source?tiny('来源知识点：'+esc(q.knowledge_source.slice(0,80))+(q.knowledge_source.length>80?'…':'')):'')+tiny(esc(bank(q.b).name)+' · 作答 '+q.attempts+' 次 · 正确 '+q.correct+' · 错误 '+q.errors+(q.last?' · '+date(q.last):''))+
+ '<div class="row wrap">'+link('练习',group?'practiceCollection(false,null,'+q.id+')':'single('+q.id+')','play')+link(q.fav?'取消收藏':'收藏','flag('+q.id+',\'fav\')','star')+link(q.focus?'取消标记':'标记不会','flag('+q.id+',\'focus\')','flag')+link(q.master?'取消掌握':'标记已掌握','flag('+q.id+',\'master\')')+link('调整学科','editSubject('+q.file+','+q.id+')')+link('历史','historyOf('+q.id+')')+(q.wrong?link('移出错题本','flag('+q.id+',\'wrong\')'):'')+deleteQuestionLink(q.id)+'</div></div>').join('')+pager(qs.length,questionSelection?'showQuestionPage()':'listQuestions()'):empty(group&&!S.questions.some(included)?group.empty:'没有符合条件的题目'))
+ syncBatch()
  paint()
 }
 function pager(n,fn){return '<div class="actions">'+(pageNo?button('上一页','pageNo--;'+fn):'')+tiny('第 '+(pageNo+1)+' / '+Math.ceil(n/25)+' 页')+((pageNo+1)*25<n?button('下一页','pageNo++;'+fn):'')+'</div>'}
@@ -667,7 +753,7 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.17'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.4.0'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')

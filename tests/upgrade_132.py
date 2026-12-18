@@ -3,7 +3,9 @@ import subprocess,tempfile,zipfile,os,sys,json
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 target=json.loads((root/'update-channel.json').read_text())['version']
-previous=next((f'1.3.{i}' for i in range(int(target.split('.')[-1])-1,2,-1) if f'--from-13{i}' in sys.argv),'1.3.2')
+previous=next(('1.3.'+arg[len('--from-13'):] for arg in sys.argv[1:]
+               if arg.startswith('--from-13') and arg[len('--from-13'):].isdigit()),'1.3.2')
+assert tuple(map(int,previous.split('.')))<tuple(map(int,target.split('.')))
 with tempfile.TemporaryDirectory() as work:
     with zipfile.ZipFile(root/f'dist/知序刷题-{previous}-Windows-x64.zip') as z:z.extractall(work)
     place=Path(work)/'知序刷题'

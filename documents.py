@@ -22,7 +22,7 @@ def template_text(row):
     fields=['题型','学科','章节','知识点','题干',*OPTION_FIELDS,'标准答案','解析']
     return '\n'.join('【'+key+'】'+row[key] for key in fields if key in row and (row[key] or key not in OPTION_FIELDS))+'\n【结束】'
 
-def template_file(fmt):
+def template_file(fmt,rows=None):
     if fmt=='docx':
         import base64
         return base64.b64decode((Path(__file__).parent/'static/template_word.txt').read_bytes())
@@ -48,9 +48,14 @@ def template_file(fmt):
     ws.append([TEMPLATE_TITLE])
     ws.append(['一行一题，保留前 3 行。可改写示例或在下方新增，未改动的示例会跳过。单选填 B，多选填 AC，多空用中文分号分隔。'])
     ws.append(TEMPLATE_FIELDS)
-    for row in template_examples():ws.append([row.get(k,'') for k in TEMPLATE_FIELDS])
-    for i in range(1,31):
-        ws.row_dimensions[i].height=({1:38,2:34,3:28,10:108,14:106}.get(i,78 if i<=15 else 46))
+    if rows is not None:ws['A2']='已核对的题目。请保留前 3 行。选择题填写选项字母，多空答案用中文分号分隔。'
+    for i,row in enumerate(template_examples() if rows is None else rows,4):
+        for j,key in enumerate(TEMPLATE_FIELDS,1):
+            # A pasted formula or a code answer beginning with "=" is literal text.
+            cell=ws.cell(i,j,row.get(key,''))
+            cell.data_type='s'
+    for i in range(1,max(30,ws.max_row)+1):
+        ws.row_dimensions[i].height=({1:38,2:34,3:28,10:108,14:106}.get(i,78 if rows is not None or i<=15 else 46))
         for j in range(1,len(TEMPLATE_FIELDS)+1):
             cell=ws.cell(i,j)
             heading=i<=3 and i!=2
@@ -155,6 +160,27 @@ def template_rows(path):
                     if row:rows.append((f'{ws.title} 第 {i} 行',row))
         finally:book.close()
     return rows
+
+def region_text(path,num,rect):
+    """Select glyph centres in the same rotated viewport as the preview."""
+    if path.suffix in ('.jpg','.jpeg','.png'):return ''
+    pdf=path.with_suffix('.pdf')
+    if not pdf.is_file():raise ValueError('此页没有原图，请从文字区选择答案')
+    with pdf_lock,fitz.open(pdf) as doc:
+        page=doc[num-1]
+        bounds=page.rect
+        clip=fitz.Rect(*(v*(bounds.width if i%2==0 else bounds.height) for i,v in enumerate(rect)))*page.derotation_matrix
+        blocks=page.get_text('rawdict',flags=fitz.TEXTFLAGS_RAWDICT & ~fitz.TEXT_PRESERVE_IMAGES,sort=True)['blocks']
+        lines=[]
+        for block in blocks:
+            for line in block.get('lines',[]):
+                text=[]
+                for span in line['spans']:
+                    for char in span['chars']:
+                        x,y,r,b=char['bbox']
+                        if fitz.Point((x+r)/2,(y+b)/2) in clip:text.append(char['c'])
+                if value:=''.join(text).strip():lines.append(value)
+        return '\n'.join(lines)
 
 def preview(path,num):
     if path.suffix in ('.jpg','.jpeg','.png'):

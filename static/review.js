@@ -36,17 +36,17 @@ async function report(id){
  const title=head('导入报告',button(esc(f.subject),'editSubject('+id+')','pencil','subjectEdit')+(!pending(f)?button('重新解析','reparseFile()','refresh-cw')+button('删除资料','deleteFile('+id+')','trash-2','danger'):'')+button('回到题库',"go('bank/"+f.b+"')",'arrow-left')+sourceLink(id),tiny(esc(f.name)))
  if(pending(f)){main.innerHTML=title+card('正在处理',esc(f.state));paint();poll=setTimeout(()=>render(true),1800);return}
  if(r.error){main.innerHTML=title+card('解析失败',esc(r.error)+(r.log_path?'<p>请将以下 log 文件发送给开发者：</p><pre>'+esc(r.log_path)+'</pre>':''),button('重试','retry()'));paint();return}
- const diff=r.detected-count
+ const diff=r.detected-count-(r.deleted_count||0)
  main.innerHTML=title+metrics([['scan-text','识别候选',r.detected,'编号行 '+r.numbered+' · AI 建议 '+r.ai+(r.generated?' · 知识点出题 '+r.generated:'')],['list-checks','已提取',count,'已分类 '+qs.filter(q=>q.type).length+' 题','green'],['link','已匹配',qs.filter(q=>q.status=='已确认').length,'暂无答案 '+qs.filter(q=>q.status=='暂无标准答案').length+' 题','violet'],['circle-alert','待确认',pendingRows.length,'AI 失败 '+r.failed+' 段 · 读取异常或空页 '+r.issues.filter(x=>x[1].includes('空页')).length,'orange']])+
  (r.template?card('模板直读',tag('导入时已逐题核对 '+r.verified+' 题','green')+
   '<p>题干、选项和标准答案已按字段保存，跳过 '+r.skipped_examples+' 道未修改的示例。每题对应一页原文，未调用 AI。请自行核实原答案是否正确。</p>'):'')+
  healthCard(r.health||[])+
- card('完整性核对', '<p>'+(f.checked?tag(r.batch_checked?'已核对 · 批量核对':'已核对 · 导入完成','green'):tag('待核对','orange')+' '+batchButton([f]))+'　共 '+f.total+' 页，'+(diff>0?'比识别候选少 '+diff+' 题':diff<0?'已补录 '+(-diff)+' 题':'候选与提取数一致')+'。候选数无法证明没有漏题，请逐页检查原件。</p><div class="row wrap">'+S.types.map(t=>tag(t+' '+qs.filter(q=>q.type==t).length)).join('')+'</div>'+
+ card('完整性核对', '<p>'+(f.checked?tag(r.batch_checked?'已核对 · 批量核对':'已核对 · 导入完成','green'):tag('待核对','orange')+' '+batchButton([f]))+'　共 '+f.total+' 页，'+(r.deleted_count?'已删除 '+r.deleted_count+' 题，':'')+(diff>0?'比识别候选少 '+diff+' 题':diff<0?'已补录 '+(-diff)+' 题':'候选与提取数一致')+'。候选数无法证明没有漏题，请逐页检查原件。</p><div class="row wrap">'+S.types.map(t=>tag(t+' '+qs.filter(q=>q.type==t).length)).join('')+'</div>'+
  (r.issues.length?'<details><summary>待核对片段与页面提示 · '+r.issues.length+'</summary>'+r.issues.map(([p,s])=>'<p>'+link('第 '+p+' 页','source('+id+','+p+')')+' '+esc(s)+'</p>').join('')+'</details>':'')+
  (r.keys.length?'<details><summary>独立答案与匹配情况 · '+r.keys.length+'</summary>'+r.keys.map(a=>'<p>'+link('第 '+a.page+' 页','source('+id+','+a.page+')')+'题号 '+esc(a.num)+' · 对应 '+a.count+' 题　'+esc(a.answer)+'</p>').join('')+'</details>':'')+
  (r.excluded?.length?'<details><summary>已排除的片段</summary>'+r.excluded.map(x=>'<p>'+esc(x.body)+'</p>').join('')+'</details>':'')+
  (!f.checked?'<div class="actions">'+field('核对原件后填写实际题数',inp('actual','','number'))+primary('确认已逐页核对','checkFile()','check')+'</div>':''),button('查看原文','source('+id+',1)','file-search'))+
- card('题目与答案',qs.sort((a,b)=>pendingRows.includes(b)-pendingRows.includes(a)).map(q=>'<div class="list"><div class="grow">'+tiny(esc(q.subject)+' · 第 '+q.page+' 页 · '+q.type+(q.generated?' · 知识点出题':'')+' · '+(q.review?'题目待确认 · ':'')+q.status+(q.topic?' · 来源：'+esc(q.topic):''))+'<div class="excerpt">'+esc(q.body||'图形题')+'</div></div>'+button('核对','edit('+q.id+')')+'</div>').join('')||empty('没有自动识别的题目，可从原文补录'),primary('从原文补录','edit()','plus'))
+ card('题目与答案',qs.sort((a,b)=>pendingRows.includes(b)-pendingRows.includes(a)).map(q=>'<div class="list"><div class="grow">'+tiny(esc(q.subject)+' · 第 '+q.page+' 页 · '+q.type+(q.generated?' · 知识点出题':'')+' · '+(q.review?'题目待确认 · ':'')+q.status+(q.topic?' · 来源：'+esc(q.topic):''))+'<div class="excerpt">'+esc(q.body||'图形题')+'</div></div>'+button('核对','edit('+q.id+')')+deleteQuestionLink(q.id)+'</div>').join('')||empty('没有自动识别的题目，可从原文补录'),primary('从原文补录','edit()','plus'))
  paint()
 }
 async function retry(){await api('retry',{f:bid});render(true)}
@@ -120,7 +120,8 @@ async function edit(id){
  '<div class="row wrap">'+link('选区作为原题',"chooseText('body')")+link('框选题图',"chooseCrop('crop')")+link('清除题图',"clearCrop('crop')")+'</div><div id="crop"></div>'+
  (q.candidates.length?'<h3>候选答案</h3>'+q.candidates.map((a,i)=>button(esc(file(a.file).name)+' · 第 '+a.page+' 页 · '+esc(a.answer),'candidate('+i+')','','candidate')).join(''):'')+
  field('标准答案 · <span id="ap" data-file="'+src.file+'" data-page="'+src.page+'">'+esc(file(src.file).name)+' 第 '+src.page+' 页</span>','<textarea id="ans" rows="3" placeholder="可直接编辑自定义答案，或从左侧原文选取">'+esc(q.answer)+'</textarea>')+
- '<div class="row wrap">'+link('选区作为答案',"chooseText('ans')")+link('框选答案图',"chooseCrop('acrop')")+'<label class="link" style="margin:0;flex:none;cursor:pointer">上传答案图片<input type="file" id="reviewImgInput" accept="image/*" hidden></label>'+link('清除答案图','clearReviewImg()')+link('暂无答案','noAnswer()')+'</div><div id="acrop"></div><div id="reviewImgPreview"></div>'+
+ '<div id="regionTools" hidden>'+button('框选提取文字','readRegion(this)','scan-text')+'<small id="regionStatus" role="status"></small></div>'+
+ '<div class="row wrap">'+link('选区作为答案',"chooseText('ans')")+link('框选答案图',"chooseCrop('acrop')")+'<label class="link" style="margin:0;flex:none;cursor:pointer">上传答案图片<input type="file" id="reviewImgInput" accept="image/*" hidden></label>'+link('清除答案图',"clearCrop('acrop');clearReviewImg()")+link('暂无答案','noAnswer()')+'</div><div id="acrop"></div><div id="reviewImgPreview"></div>'+
  field('原文解析 / 自定义解析','<textarea id="explain" placeholder="可直接编辑解析，或从左侧原文选取">'+esc(q.analysis)+'</textarea>')+link('选区作为解析',"chooseText('explain')")+'</div></div>'+
  '<div id="aiSuggestion"></div><div class="actions">'+(id?(route==='practice'?'':button('排除非题目','dismissQuestion()','','danger'))+(S.remote?button('AI 辅助核对','suggest(this)','sparkles'):button('连接 AI',"go('ai')",'unplug')):'')+primary(route==='practice'?'保存并返回做题':'确认并保存','saveReview()','check')+'</div>',true)
  $('#kind').onchange=()=>{
@@ -172,24 +173,64 @@ async function suggest(btn){
  }catch(e){area.textContent=e.message}
  finally{btn.disabled=false}
 }
+let pageRequest=0
 async function loadPage(p){
  const f=Number($('#srcfile').value)
  if(p<1||p>file(f).total)return
+ const request=++pageRequest,raw=$('#raw')
+ $('#regionTools').hidden=true
  const pg=await api('page',{f,p})
+ if(!raw.isConnected||request!==pageRequest)return
  selectedPage=pg
  $('#raw').innerHTML=tiny('第 '+p+' / '+file(f).total+' 页 · 选中文字或拖动画框，再点击对应操作')+'<textarea readonly id="original" rows="14">'+esc(pg.txt)+'</textarea>'+(pg.visual?'<div class="frame"><img draggable="false" class="original" src="/source/'+f+'?p='+p+'"><div id="selection"></div></div>':'')
  const box=$('.frame')
  if(!box)return
+ $('#regionTools').hidden=false
+ $('#regionStatus').textContent='在原图上拖框，提取后可修改。使用云端前会询问。'
  let start
  function pos(e){const b=box.getBoundingClientRect();return [Math.min(1,Math.max(0,(e.clientX-b.left)/b.width)),Math.min(1,Math.max(0,(e.clientY-b.top)/b.height))]}
- box.onpointerdown=e=>{start=pos(e);box.setPointerCapture(e.pointerId)}
+ box.onpointerdown=e=>{
+  start=pos(e);box.setPointerCapture(e.pointerId)
+  pg.rect=null
+  $('#selection').removeAttribute('style')
+  $('#regionStatus').textContent='框好后点「框选提取文字」填入标准答案。'
+ }
  box.onpointermove=e=>{
   if(!start)return
   const [x,y]=pos(e),[a,b]=start
   pg.rect=[Math.min(x,a),Math.min(y,b),Math.max(x,a),Math.max(y,b)]
   $('#selection').style.cssText='left:'+pg.rect[0]*100+'%;top:'+pg.rect[1]*100+'%;width:'+Math.abs(x-a)*100+'%;height:'+Math.abs(y-b)*100+'%'
  }
- box.onpointerup=()=>start=null
+ box.onpointerup=box.onpointercancel=()=>start=null
+}
+async function readRegion(btn){
+ const {f,p,rect}=selectedPage,ans=$('#ans'),info=$('#regionStatus'),request=pageRequest
+ if(!rect)return info.textContent='请先在原图上拖框选中答案。'
+ const snapshot=()=>[ans.value,$('#kind').value,rects.acrop,reviewImg.preview,$('#ap').textContent]
+ const before=snapshot()
+ const valid=()=>btn.isConnected&&modal.open&&request===pageRequest&&rect===selectedPage.rect
+ const data={f,p,rect,type:$('#kind').value}
+ btn.disabled=true
+ info.textContent='正在本机读取选区…'
+ try{
+  let result=await api('region-text',data),method='本机提取'
+  if(!valid())return
+  if(result.needs_vision){
+   if(!S.remote||!S.connection.vision)return info.textContent='选区没有可复制的文字。请连接支持图片的模型并开启图片识别，或手动输入。'
+   if(!confirm('选区没有可复制的文字。将框内图片发给云端模型 '+S.connection.model+' 识别？服务商可能按用量收费。'))return info.textContent='已取消，未发送图片。'
+   info.textContent='云端正在识别框选区域…'
+   method='云端识别'
+   result=await api('region-text',{...data,cloud:true})
+  }
+  if(!valid())return
+  if(snapshot().some((v,i)=>v!==before[i]))return info.textContent='你刚刚修改了答案，已保留修改。需要时请重新提取。'
+  if((ans.value.trim()||rects.acrop||reviewImg.preview)&&!confirm('用提取的文字替换当前答案和答案图？保存后生效。\n\n'+result.text.slice(0,240)))return info.textContent='已保留原答案。'
+  clearCrop('acrop');clearReviewImg();setSrc(f,p)
+  ans.value=result.text
+  ans.focus({preventScroll:true})
+  info.textContent=method+'完成。请核对标准答案，保存后生效。'
+ }catch(e){if(valid())info.textContent=e.message}
+ finally{btn.disabled=false}
 }
 function setSrc(f,p){const el=$('#ap');el.dataset.file=f;el.dataset.page=p;el.textContent=file(f).name+' 第 '+p+' 页'}
 function noAnswer(){$('#ans').value='';$('#explain').value='';clearCrop('acrop');clearReviewImg();setSrc(editing.file,Number($('#qp').textContent))}

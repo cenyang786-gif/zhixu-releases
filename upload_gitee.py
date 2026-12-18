@@ -30,7 +30,10 @@ def upload(tag,out,names,notes=None):
                     files={'file':(name,f,'application/json' if name.endswith('.json') else 'application/octet-stream' if name.endswith('.exe') else 'application/zip')},
                     timeout=(360,360),allow_redirects=False)
             print('HTTP',response.status_code,flush=True)
-            if response.status_code not in (200,201):raise SystemExit('上传未完成')
+            if response.status_code not in (200,201):
+                if any(word in response.text.lower() for word in ('配额','容量','空间不足','quota','1 gb','1gb','总大小')):
+                    raise SystemExit('Gitee 提示附件容量不足，请核对仓库配额')
+                raise SystemExit('上传未完成')
             if not response.json().get('id'):raise SystemExit('未确认附件编号')
     print('完成',len(api('api',route)),'个附件')
 

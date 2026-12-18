@@ -29,7 +29,7 @@ function rangeFields(keep=false){
  field('题型',sel('ty',unique(qs,'type'),old('ty',filter.type),'全部题型','previewRun()'))+field('章节',sel('ch',unique(qs,'chapter'),old('ch',filter.chapter),'全部章节','previewRun()'))+field('知识点',sel('tp',unique(qs,'topic'),old('tp',filter.topic),'全部知识点','previewRun()'))+
  (exam?'<div class="row">'+field('题量（留空为全部）',inp('amount','','number'))+field('时长（分钟）',inp('minutes',60,'number'))+'</div>':'')+
  '<label class="row"><input type="checkbox" id="random" '+((random??exam)?'checked':'')+'>随机排序</label>')+
- '<label class="row"><input type="checkbox" id="shuffleOptions" '+(shuffleOptions?'checked':'')+'>打乱选项（单选、多选）</label>'+
+ '<label class="row"><input type="checkbox" id="shuffleOptions" '+(shuffleOptions?'checked':'')+'>打乱选项（单选、多选，每次返回重新排列）</label>'+
  (S.files.some(f=>f.b==b&&!f.checked&&(subject=='*'||f.subject==subject||qs.some(q=>q.file===f.id)))?'<p class="warn">当前题库还有未核对的资料。请先核对原文，以免漏题或题干中含有答案。</p>':'')
  previewRun()
 }
@@ -152,11 +152,11 @@ function inputArea(q,v,locked){
 }
 function optionSwitch(run,q){
  if(run.done||run.deadline||!S.types.slice(0,2).includes(q.type))return ''
- return '<label class="row optionSwitch"><input id="runShuffleOptions" type="checkbox" '+(run.shuffle_options?'checked':'')+' onchange="reorderRun(\'options\',this.checked)">打乱选项</label>'
+ return '<label class="row optionSwitch"><input id="runShuffleOptions" type="checkbox" '+(run.shuffle_options?'checked':'')+' onchange="reorderRun(\'options\',this.checked)">打乱选项 · 返回时重排</label>'
 }
 function choiceOrderHint(run,q){
  if(!run.shuffle_options||!S.types.slice(0,2).includes(q.type))return ''
- return tag(q.display_options?'选项已打乱':'本题保留原序',q.display_options?'blue':'')
+ return tag(q.display_options?'返回时重排选项':'本题保留原序',q.display_options?'blue':'')
 }
 function displayedAnswer(ref){
  const q=current.q
@@ -174,7 +174,7 @@ function feedback(ref,result){
  const closeBtn=!result&&!current.run.done&&!current.run.deadline?button('收起',"move('hide')",'x','plain'):''
  const headRow=title=>closeBtn?'<div class="row between"><h3>'+title+'</h3>'+closeBtn+'</div>':'<h3>'+title+'</h3>'
  const roundAnswer=displayedAnswer(ref)
- const answerBlock=roundAnswer?headRow('本轮正确答案')+roundAnswer+(ref.image?'<img class="original" src="'+ref.image+'">':''):(ref.answer||ref.image)?
+ const answerBlock=roundAnswer?headRow('正确答案（按当前顺序）')+roundAnswer+(ref.image?'<img class="original" src="'+ref.image+'">':''):(ref.answer||ref.image)?
   headRow(src?(ref.generated?'标准答案（知识点出题）':src.method=='自定义修改'?'自定义标准答案':'原文标准答案'):esc(ref.status))+(ref.answer?'<pre>'+esc(ref.answer)+'</pre>':'')+(ref.image?'<img class="original" title="点击放大查看" src="'+ref.image+'">':''):
   headRow(link(esc(ref.status),'edit('+current.q.id+')','file-search'))+(ref.suggestions||[]).map(a=>'<pre>候选答案 · '+esc(a)+'</pre>').join('')+'<p>'+(ref.status=='答案待确认'?'已提取 '+(ref.candidates_count||1)+' 条候选答案，尚未在导入报告中确认。':'暂未匹配到本题答案，可对照原件补录答案或上传答案图片。')+' '+link('修改答案','openAnswerEditor()','pencil')+' '+link('导入报告',"go('report/"+current.q.file+"')",'file-search')+'</p>'
  const kpBlock=(ref.generated||current.q.generated||kp)?
@@ -264,7 +264,7 @@ async function reorderRun(order,enabled){
   if(route=='practice'&&bid==run.id){
    draw(data)
    const names={shuffle:'已打乱剩余题目顺序',sequence:'已恢复题目顺序',wrong:'已按错题优先重排',unanswered:'已将未做题排到前面'}
-   say(order==='options'?(data.run.shuffle_options?'本轮已开启打乱选项':'已恢复原题选项顺序'):names[order]||'已重新排序')
+   say(order==='options'?(data.run.shuffle_options?'每次返回此题都会重新打乱可移动的选项':'已恢复原题选项顺序'):names[order]||'已重新排序')
   }
  }finally{
   busy=false
@@ -300,7 +300,7 @@ function drawMemory({run,q,nav,ref},scrollTop){
  const stem=choices?q.stem:q.body
  const src=ref?.source
  const edited=src?.method==='自定义修改',roundAnswer=displayedAnswer(ref)
- const answer=ref?'<div class="memoryAnswer"><div class="row between wrap"><h3>'+icon('book-open',18)+(roundAnswer?'本轮正确答案':edited?'标准答案'+tag('已修改','blue'):'原文标准答案')+'</h3>'+
+ const answer=ref?'<div class="memoryAnswer"><div class="row between wrap"><h3>'+icon('book-open',18)+(roundAnswer?'正确答案（按当前顺序）':edited?'标准答案'+tag('已修改','blue'):'原文标准答案')+'</h3>'+
   '<div class="row wrap">'+link('修改答案','openAnswerEditor()','pencil')+optionLink(q)+
   '<button id="memoryToggle" class="link" aria-controls="memoryAnswer" aria-expanded="true" onclick="toggleMemoryAnswer()">收起答案</button></div></div>'+
   '<div id="memoryAnswer">'+(roundAnswer||(ref.answer?'<pre>'+esc(ref.answer)+'</pre>':''))+
