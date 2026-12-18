@@ -182,7 +182,7 @@ function setAppearance(key,value){
  savingAppearance=savingAppearance.then(()=>api('appearance',prefs)).catch(()=>say('外观已切换，但未能保存，请稍后重试。'))
 }
 function sidebar(){
- const active=['bank','report','practice'].includes(route)?'banks':route
+ const active=route==='frequent'?'wrong':['bank','report','practice'].includes(route)?'banks':route
  const r=route!='practice'?activeRun():null
  const resumeBtn=r?'<button class="resumeSide" onclick="go(\'practice/'+r.id+'\')"><span class="liveDot"></span><span class="grow"><b>'+(r.mode===memoryMode?'返回背题':'返回做题')+'</b><small>'+esc((r.subject&&r.subject!='*'?r.subject:'全部学科')+' · '+(r.pos+1)+'/'+r.total)+'</small></span>'+icon('arrow-right',16)+'</button>':''
  side.innerHTML='<div class="logo"><img src="/static/mark.svg" width="38">知序<span>智能刷题</span></div>'+resumeBtn+'<nav>'+nav.map(([key,i,s])=>button('<span>'+s+'</span>'+(['wrong','focus','master'].includes(key)?'<b data-count="'+key+'"></b>':''),"go('"+key+"')",i,active==key?'active':'')).join('')+'</nav><div class="displayTools">'+displayTools()+'</div><footer><span class="dot"></span>本地存储已连接</footer>'
@@ -241,7 +241,7 @@ async function render(quiet=false){
  else if(route=='history')historyPage()
  else if(route=='ai')connectionPage()
  else if(route=='settings')settings()
- else if(['all','wrong','favorites','focus','master'].includes(route))questionPage()
+ else if(['all','wrong','favorites','focus','master','frequent'].includes(route))questionPage()
  else return go('home')
  if(seq!==renderId)return
  if(!['practice','report'].includes(route))paint()
@@ -512,7 +512,11 @@ async function sendFiles(btn){
 }
 
 
+function mistakeTag(q){
+ return q.frequent?tag('易错 · 已错 '+q.mistakes+' 次',q.mistakes>=3?'red':'orange'):''
+}
 const collections=[
+ {route:'frequent',field:'frequent',mode:'易错题',title:'易错题',short:'易错题',empty:'还没有易错题。同一道题累计答错 2 次后会自动加入。'},
  {route:'master',field:'master',mode:'已掌握',title:'已掌握',short:'已掌握',empty:'还没有已掌握的题目。连续答对 3 次，或做题时点击「标记已掌握」。'},
  {route:'favorites',field:'fav',mode:'收藏题目',title:'收藏夹',short:'收藏',empty:'收藏夹还没有题目。做题时点击星标，即可加入这里。'},
  {route:'focus',field:'focus',mode:'不会的题',title:'不会的题',short:'不会',empty:'还没有标记的题目。做题时点击「标记不会」，即可加入这里。'}
@@ -530,14 +534,15 @@ function questionPage(){
  const group=collectionFor()
  if(group){
   const unfinished=S.runs.find(r=>r.mode===group.mode&&!r.done&&(!filter.b||r.b==filter.b)&&(!filter.subject||r.subject===filter.subject))
-  const back=route==='favorites'?button(favoriteOrigin?'返回上页':'返回首页','leaveFavorites()','arrow-left'):''
-  main.innerHTML=head(group.title,back+'<div id="favoriteActions" class="row wrap"></div>',tiny(group.field==='master'?'连续答对 3 次或手动标记后加入。答错或部分正确时移出，不会清除收藏和手动标记的「不会」。':'练习包含筛选后的所有分页。开始后，标记变动在下一轮生效。'))+
+  const back=route==='frequent'?button('返回错题本',"go('wrong')",'arrow-left'):route==='favorites'?button(favoriteOrigin?'返回上页':'返回首页','leaveFavorites()','arrow-left'):''
+  main.innerHTML=head(group.title,back+'<div id="favoriteActions" class="row wrap"></div>',tiny(group.field==='frequent'?'累计答错 2 次自动加入重点复习，按错误次数从多到少排列。连续答对 3 次或标记已掌握后移出，手动标记的「不会」保留。':group.field==='master'?'连续答对 3 次或手动标记后加入。答错或部分正确时移出，不会清除收藏和手动标记的「不会」。':'练习包含筛选后的所有分页。开始后，标记变动在下一轮生效。'))+
    (unfinished?card('上次练习',runList([unfinished])):'')+'<section id="questions"></section>'
   listQuestions()
   return
  }
  const mode=route=='wrong'?'错题重做':'按条件练习'
- main.innerHTML=head(nav.find(x=>x[0]==route)[2],primary('开始练习',"setup(Number(filter.b)||0,'"+mode+"')",'play'))+'<section id="questions"></section>'
+ const frequent=route==='wrong'?button('易错题 · '+S.questions.filter(q=>q.frequent).length,"go('frequent')",'flame'):''
+ main.innerHTML=head(nav.find(x=>x[0]==route)[2],frequent+primary('开始练习',"setup(Number(filter.b)||0,'"+mode+"')",'play'))+'<section id="questions"></section>'
  listQuestions()
 }
 function filterBy(k,v){if(k=='b')filter={};if(k=='subject')filter={b:filter.b};filter[k]=v;pageNo=0;listQuestions()}
@@ -546,6 +551,7 @@ function listQuestions(){
  const group=collectionFor(),included=q=>!!q[group.field]
  const allRows=pool(route=='bank'?bid:filter.b).filter(q=>route=='wrong'?q.wrong:group?included(q):true)
  const rows=scopedQuestions(allRows,filter.subject)
+ if(route==='frequent')rows.sort((a,b)=>b.mistakes-a.mistakes)
  const qs=rows.filter(q=>['chapter','type','topic','level'].every(k=>!filter[k]||filter[k]==q[k]||(k==='level'&&filter[k]==='已掌握'&&q.master))&&q.body.toLowerCase().includes((filter.search||'').toLowerCase()))
  pageNo=Math.min(pageNo,Math.max(0,Math.ceil(qs.length/25)-1))
  if(group){
@@ -557,7 +563,7 @@ function listQuestions(){
  $('#questions').innerHTML='<div class="row wrap filters">'+(route!='bank'?names('bk',group?S.banks.filter(b=>b.id==filter.b||pool(b.id).some(included)):S.banks,filter.b,'全部题库',"filterBy('b',this.value)")+sel('subjectFilter',unique(allRows,'subject'),filter.subject,'全部学科',"filterBy('subject',this.value)"):'')+
  ['type','chapter','topic','level'].map((k,i)=>sel(k,k=='type'?S.types:k=='level'?['未做','不熟悉','重点复习','已掌握']:unique(rows,k),filter[k],['全部题型','全部章节','全部知识点','掌握程度'][i],"filterBy('"+k+"',this.value)")).join('')+
  '<input type="search" id="search" placeholder="搜索题干，回车确认" value="'+esc(filter.search)+'" onchange="filterBy(\'search\',this.value)"></div>'+tiny('共 '+qs.length+' 道题')+
- (qs.length?qs.slice(pageNo*25,pageNo*25+25).map(q=>'<div class="qrow"><div class="row wrap">'+tag(q.subject,'violet')+tag(q.type,'blue')+(q.generated?tag('知识点出题','green'):'')+(q.master?tag('已掌握','green')+(q.focus?tag('重点复习'):''):tag(q.level))+(q.streak?tiny('连对 '+q.streak+' 次'):'')+reviewStatus(q)+tiny(esc(q.chapter)+(q.topic?' · '+esc(q.topic):''))+'</div><p class="excerpt">'+esc(q.body||'原图题目')+'</p>'+(q.generated&&q.knowledge_source?tiny('来源知识点：'+esc(q.knowledge_source.slice(0,80))+(q.knowledge_source.length>80?'…':'')):'')+tiny(esc(bank(q.b).name)+' · 作答 '+q.attempts+' 次 · 正确 '+q.correct+' · 错误 '+q.errors+(q.last?' · '+date(q.last):''))+
+ (qs.length?qs.slice(pageNo*25,pageNo*25+25).map(q=>'<div class="qrow"><div class="row wrap">'+tag(q.subject,'violet')+tag(q.type,'blue')+(q.generated?tag('知识点出题','green'):'')+mistakeTag(q)+(q.master?tag('已掌握','green')+(q.focus?tag('重点复习'):''):tag(q.level))+(q.streak?tiny('连对 '+q.streak+' 次'):'')+reviewStatus(q)+tiny(esc(q.chapter)+(q.topic?' · '+esc(q.topic):''))+'</div><p class="excerpt">'+esc(q.body||'原图题目')+'</p>'+(q.generated&&q.knowledge_source?tiny('来源知识点：'+esc(q.knowledge_source.slice(0,80))+(q.knowledge_source.length>80?'…':'')):'')+tiny(esc(bank(q.b).name)+' · 作答 '+q.attempts+' 次 · 正确 '+q.correct+' · 错误 '+q.errors+(q.last?' · '+date(q.last):''))+
  '<div class="row wrap">'+link('练习',group?'practiceCollection(false,null,'+q.id+')':'single('+q.id+')','play')+link(q.fav?'取消收藏':'收藏','flag('+q.id+',\'fav\')','star')+link(q.focus?'取消标记':'标记不会','flag('+q.id+',\'focus\')','flag')+link(q.master?'取消掌握':'标记已掌握','flag('+q.id+',\'master\')')+link('调整学科','editSubject('+q.file+','+q.id+')')+link('历史','historyOf('+q.id+')')+(q.wrong?link('移出错题本','flag('+q.id+',\'wrong\')'):'')+'</div></div>').join('')+pager(qs.length,'listQuestions()'):empty(group&&!S.questions.some(included)?group.empty:'没有符合条件的题目'))
  paint()
 }
@@ -575,7 +581,7 @@ function verdict(score){
 }
 function logList(rows){return rows.map(h=>{
  const v=verdict(h.score)
- return '<button class="list" onclick="openPast('+h.r+','+h.n+')"><div class="grow"><div class="excerpt">'+esc(question(h.q)?.body||'原图题目')+'</div>'+tiny(date(h.at))+'</div>'+tag(v.label,v.color)+'</button>'
+ return '<button class="list" onclick="openPast('+h.r+','+h.n+')"><div class="grow"><div class="excerpt">'+esc(question(h.q)?.body||'原图题目')+'</div>'+tiny(date(h.at)+(h.prior?' · 重做前记录，点击查看本题最新作答':''))+'</div>'+tag(v.label,v.color)+'</button>'
 }).join('')||empty('暂无作答')}
 function historyOf(id){pop('作答历史',logList(S.history.filter(x=>x.q==id)))}
 let targetN
@@ -626,7 +632,7 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.15'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.16'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')

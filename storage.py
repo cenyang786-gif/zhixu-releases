@@ -71,9 +71,23 @@ def init():
         create table if not exists runs(id integer primary key autoincrement,b int references banks on delete cascade,mode text,started int,deadline int,pos int default 0,done int default 0);
         create table if not exists items(r int references runs on delete cascade,n int,q int references questions on delete cascade,seen int default 0,marked int default 0,draft text default 'null',shown int default 0,result text,at int,primary key(r,n),unique(r,q));
         create index if not exists history on items(q,at);
+        create table if not exists prior_attempts(
+            id integer primary key,r int not null,q int not null,draft text,result text not null,at int not null,
+            foreign key(r,q) references items(r,q) on delete cascade);
+        create index if not exists prior_history on prior_attempts(q,at);
+        create view if not exists attempt_history as
+            select r,n,q,at,json_extract(result,'$.score') score,
+                   coalesce(json_extract(result,'$.note'),'')='未作答' skipped,0 prior
+              from items where at is not null
+            union all
+            select a.r,i.n,a.q,a.at,json_extract(a.result,'$.score'),
+                   coalesce(json_extract(a.result,'$.note'),'')='未作答',a.id
+              from prior_attempts a join items i on i.r=a.r and i.q=a.q;
         """)
         c.execute("begin immediate")
         migrate_subjects(c)
+        if 'shuffle_options' not in {row[1] for row in c.execute('pragma table_info(runs)')}:
+            c.execute('alter table runs add column shuffle_options integer not null default 0')
         # Only repair deterministic footer suffixes. Leave manual answers untouched.
         for row in allrows(c,"select id,data from questions where json_extract(data,'$.type') in (?,?)",*TYPES[:2]):
             q=load(row['data'])
@@ -127,11 +141,14 @@ def migrate_subjects(c):
           then min(f.subject) else '*' end from items i join questions q on q.id=i.q
           join files f on f.id=q.f where i.r=runs.id),'*') where b=? and subject=''""",(b,))
 
+def is_frequent(mistakes,master):
+    return mistakes>=2 and not master
+
 def recompute_question_stats(c,qid):
-    rows=allrows(c,"select result,at from items where q=? and at is not null order by at,r,n",qid)
+    rows=allrows(c,"select score,at from attempt_history where q=? order by at,r,prior=0,prior",qid)
     wrong=streak=master=due=0
     for row in rows:
-        sc=(load(row['result']) or {}).get('score')
+        sc=row['score']
         if sc is None:continue
         if sc<100:
             wrong,streak,master,due=1,0,0,row['at']
@@ -147,7 +164,8 @@ def refresh_results(c,qid,q,corrected=False):
     if src.get('crop') or src.get('image') or (q.get('generated') and not corrected):return
     objective=q['type'] in TYPES[:4]
     changed=False
-    for item in allrows(c,'select r,n,draft,result from items where q=? and result is not null',qid):
+    for item in allrows(c,'''select r,n,draft,result,0 prior from items where q=? and result is not null
+            union all select r,null,draft,result,id from prior_attempts where q=?''',qid,qid):
         old=load(item['result'])
         if old.get('cause') in ('识别有误','标准答案有误'):continue
         pending=old.get('score') is None and old.get('status') in ('答案待确认','暂无标准答案')
@@ -163,7 +181,10 @@ def refresh_results(c,qid,q,corrected=False):
             res=dict(score=None,note='标准答案已更新，请对照原文自评或重新作答')
         res.update(answer=q['answer'],analysis=q.get('analysis',''),status=q['status'],source=src or None,
                    candidates_count=len(q.get('candidates',[])))
-        c.execute('update items set result=? where r=? and n=?',(dump(res),item['r'],item['n']))
+        if item['prior']:
+            c.execute('update prior_attempts set result=? where id=?',(dump(res),item['prior']))
+        else:
+            c.execute('update items set result=? where r=? and n=?',(dump(res),item['r'],item['n']))
         changed=True
     if changed:recompute_question_stats(c,qid)
 
@@ -367,15 +388,17 @@ def has_memory_answer(q):
     return bool((q.get('answer') or '').strip() or src.get('crop') or src.get('image'))
 
 def listing(c,b=0):
-    sql="""select q.*,coalesce(nullif(q.subject_override,''),f.subject) subject,count(i.at) attempts, sum(case when json_extract(i.result,'$.score')=100 then 1 else 0 end) correct,
-    sum(case when json_extract(i.result,'$.score')<100 then 1 else 0 end) errors,max(i.at) last
-    from questions q join files f on f.id=q.f left join items i on i.q=q.id """
+    sql="""select q.*,coalesce(nullif(q.subject_override,''),f.subject) subject,count(i.at) attempts,
+    count(case when i.score=100 then 1 end) correct,count(case when i.score<100 then 1 end) errors,
+    count(case when i.score<100 and not i.skipped then 1 end) mistakes,max(i.at) last
+    from questions q join files f on f.id=q.f left join attempt_history i on i.q=q.id """
     # File IDs follow selection order; question IDs now reflect worker completion.
     out=allrows(c,sql+'where q.id not in (select q from merged) '+('and q.b=? ' if b else '')+'group by q.id order by q.f,q.id',*([b] if b else []))
     for r in out:
         data=load(r.pop('data'))
         r.update(public(data),has_original=has_memory_answer(data))
-        r['level']='重点复习' if r['focus'] else '已掌握' if r['master'] else '不熟悉' if r['attempts'] else '未做'
+        r['frequent']=is_frequent(r['mistakes'],r['master'])
+        r['level']='重点复习' if r['focus'] or r['frequent'] else '已掌握' if r['master'] else '不熟悉' if r['attempts'] else '未做'
     return out
 
 

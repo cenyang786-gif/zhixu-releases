@@ -401,7 +401,7 @@ MEMORY_MODE='背题模式'
 def practice_scope(c,d):
     b=d['b']
     mode=d['mode']
-    mark={'收藏题目':'fav','不会的题':'focus','已掌握':'master'}.get(mode)
+    mark={'收藏题目':'fav','不会的题':'focus','已掌握':'master','易错题':'frequent'}.get(mode)
     if mark and not b:
         b=None
     else:
@@ -427,8 +427,8 @@ def practice_scope(c,d):
     if subject!='*':qs=[q for q in qs if q['subject']==subject]
     filters={MEMORY_MODE:lambda q:q['has_original'],
         '未做题目':lambda q:not q['attempts'],'错题重做':lambda q:q['wrong'],'历史错题':lambda q:q['errors'],
-        '不熟悉':lambda q:q['level']=='不熟悉','重点复习':lambda q:q['focus'],
-        '智能复习':lambda q:q['focus'] or (q['attempts'] and q['due']<=now())}
+        '不熟悉':lambda q:q['level']=='不熟悉','重点复习':lambda q:q['focus'] or q['frequent'],
+        '智能复习':lambda q:q['focus'] or q['frequent'] or (q['attempts'] and q['due']<=now())}
     if mode not in ('顺序全量','随机全量','错题优先全量'):
         for key in ('type','chapter','topic','id'):
             if d.get(key):qs=[q for q in qs if q[key]==d[key]]
@@ -444,21 +444,24 @@ def newrun(c,d):
         check(qs,'当前范围没有已确认的原文答案，请调整筛选或核对导入报告。')
     if mode=='智能复习' and scope and not qs:
         raise ValueError(f'当前范围共 {len(scope)} 题，没有到期或标记不会的题。可切换到「按条件练习」。')
-    if mode in ('收藏题目','不会的题','已掌握'):
+    if mode in ('收藏题目','不会的题','已掌握','易错题'):
         check(qs,f'当前范围没有{mode}，请调整筛选条件')
     check(qs,'没有符合条件的题目')
     deadline=0
     if mode=='随机全量' or (d.get('random') and '全量' not in mode):random.shuffle(qs)
-    if mode=='错题优先全量':qs.sort(key=lambda q:-q['wrong'])
+    if mode=='错题优先全量':qs.sort(key=lambda q:(-q['frequent'],-q['wrong'],-q['mistakes']))
+    if mode in ('易错题','重点复习','错题重做') and not d.get('random'):
+        qs.sort(key=lambda q:(-q['frequent'],-q['mistakes']))
     if mode=='智能复习':
-        qs.sort(key=lambda q:(-q['focus'],-q['wrong'],q['due']))
+        qs.sort(key=lambda q:(-q['frequent'],-q['mistakes'],-q['focus'],-q['wrong'],q['due']))
     if mode=='模拟考试':
         count=int(d['count'] or len(qs))
         minutes=int(d['minutes'])
         check(0<count<=len(qs) and 0<minutes<=1440,f'范围内共 {len(qs)} 题，请核对题量和时长')
         qs=qs[:count]
         deadline=now()+minutes*60
-    r=put(c,'runs',b=b,mode=mode,started=now(),deadline=deadline,subject=subject)
+    r=put(c,'runs',b=b,mode=mode,started=now(),deadline=deadline,subject=subject,
+          shuffle_options=int(d.get('shuffle_options') is True))
     c.executemany('insert into items(r,n,q) values (?,?,?)',((r,n,q['id']) for n,q in enumerate(qs)))
     return dict(r=r)
 def save_result(c,r,n,qid,res):
@@ -482,6 +485,28 @@ def assess(c,i,q,exam):
     else:res=grade.grade(q,user,pics)
     return {**res,**ref}
 
+def shuffled_choices(run,q,data):
+    # Each row keeps its original key for drafts and grading. Only the visible
+    # label changes. Question IDs survive navigation and reordering the run.
+    opts=data['options']
+    if not run['shuffle_options'] or q['type'] not in TYPES[:2] or len(opts)<2:return
+    stem,texts=extract.option_fields(q)
+    if len(texts)!=len(opts) or not all(texts):return
+    content='\n'.join([stem,*texts])
+    if re.search(r'(?:选项|选择|答案为)\s*[A-HＡ-Ｈ]|[A-HＡ-Ｈ]\s*(?:项|选项|[和与或、,，及]\s*[A-HＡ-Ｈ]|均对|均错)|(?:前|后)[两二三四]项|\b[A-H]\s+(?:and|or)\s+[A-H]\b',content):
+        return
+    movable=[i for i,t in enumerate(texts) if not re.search(r'以上|上述|前述|上列|下列各项|\b(?:above|below)\b',t,re.I)]
+    if len(movable)<2:return
+    order=movable.copy()
+    rng=random.Random(f"{run['id']}:{run['started']}:{data['id']}")
+    rng.shuffle(order)
+    if order==movable:
+        i,j=rng.sample(range(len(order)),2)
+        order[i],order[j]=order[j],order[i]
+    positions=list(range(len(opts)))
+    for dest,src in zip(movable,order):positions[dest]=src
+    data['display_options']=[[opts[src][0],opts[dest][0]+'. '+texts[src]] for dest,src in enumerate(positions)]
+
 def session(d):
     r=int(d['r'])
     with locks[r],db() as c:
@@ -489,7 +514,7 @@ def session(d):
         exam=bool(run['deadline'])
         memory=run['mode']==MEMORY_MODE
         op=d.get('op','read')
-        if memory:check(op in ('read','end-practice'),'背题模式仅记录浏览进度')
+        if memory:check(op in ('read','end-practice','shuffle-options'),'背题模式仅记录浏览进度')
         n=int(d.get('n',run['pos']))
         def item():return allrows(c,'select * from items where r=? and n=?',r,n)[0]
         count=c.execute('select count(*) from items where r=?',(r,)).fetchone()[0]
@@ -499,14 +524,16 @@ def session(d):
         q=load(rec['data'])
         expired=exam and now()>=run['deadline']
         if not exam and op=='reset-item':
+            if i['result'] and i['at'] is not None:
+                put(c,'prior_attempts',r=r,q=i['q'],draft=i['draft'],result=i['result'],at=i['at'])
             c.execute("update items set draft='null',shown=0,result=null,at=null where r=? and n=?",(r,n))
             c.execute("update runs set done=0 where id=?",(r,))
-            recompute_question_stats(c,i['q'])
             c.commit()
             i=item()
             run=get(c,'runs',r)
         if not exam and op=='reset-run':
-            qids=[x[0] for x in c.execute('select distinct q from items where r=? and at is not null',(r,))]
+            qids=[x[0] for x in c.execute('select distinct q from attempt_history where r=?',(r,))]
+            c.execute('delete from prior_attempts where r=?',(r,))
             c.execute("update items set seen=0,marked=0,draft='null',shown=0,result=null,at=null where r=?",(r,))
             c.execute("update runs set pos=0,done=0 where id=?",(r,))
             for qid in qids:recompute_question_stats(c,qid)
@@ -521,6 +548,9 @@ def session(d):
             c.execute('update runs set done=0 where id=?',(r,))
             run=get(c,'runs',r)
         if not run['done'] and not expired:
+            if op=='shuffle-options' and not exam:
+                check(isinstance(d.get('enabled'),bool),'请选择是否打乱选项')
+                c.execute('update runs set shuffle_options=? where id=?',(d['enabled'],r))
             if not exam and op=='end-practice':
                 if not memory and not i['result'] and 'value' in d:
                     c.execute('update items set draft=? where r=? and n=?',(dump(d['value']),r,n))
@@ -553,7 +583,10 @@ def session(d):
                     ordered=sorted(rows,key=lambda x:x['q'])
                     n=next((idx for idx,x in enumerate(ordered) if x['q']==cur_qid),0)
                 elif order=='wrong':
-                    ordered=sorted(rows,key=lambda x:(x['answered'],-x['wrong'],-x['focus'],x['q']))
+                    counts=dict(c.execute("""select h.q,count(*) from attempt_history h join items i
+                        on i.q=h.q and i.r=? join questions q on q.id=h.q
+                        where h.score<100 and not h.skipped and not q.master group by h.q""",(r,)))
+                    ordered=sorted(rows,key=lambda x:(x['answered'],-counts.get(x['q'],0),-x['wrong'],-x['focus'],x['q']))
                     n=0
                 elif order=='unanswered':
                     ordered=[x for x in rows if not x['answered']]+[x for x in rows if x['answered']]
@@ -589,6 +622,8 @@ def session(d):
         data=public(q)
         rec=get(c,'questions',i['q'])
         data['subject']=rec['subject_override'] or get(c,'files',rec['f'])['subject']
+        mistakes=c.execute('select count(*) from attempt_history where q=? and score<100 and not skipped',(i['q'],)).fetchone()[0]
+        data.update(wrong=rec['wrong'],mistakes=mistakes,frequent=is_frequent(mistakes,rec['master']))
         if q.get('crop'):data['image']=crop_image(c,q['file'],q['page'],q['crop'])
         data.update(id=i['q'],fav=rec['fav'],focus=rec['focus'],master=rec['master'],streak=rec['streak'],options=extract.question_options(q),stem=extract.option_fields(q)[0] if q['type'] in TYPES[:2] else q['body'],blanks=grade.blanks(q['body']))
         nav=allrows(c,"""select n,seen,marked,result is not null as answered,
@@ -602,10 +637,11 @@ def session(d):
         if memory:
             # An answer may have been edited or unconfirmed since this list was saved.
             ref=disclosed(c,q) if has_memory_answer(q) else None
-            if ref and q['type'] in TYPES[:2]:
-                ref['letters']=grade.choice_key(ref['answer'],extract.question_options(q))
         else:
             ref=result or (disclosed(c,q) if i['shown'] and not exam else None)
+        shuffled_choices(run,q,data)
+        if ref and q['type'] in TYPES[:2] and (memory or 'display_options' in data):
+            ref['letters']=grade.choice_key(ref['answer'],data['options'])
         return dict(run=run,q=data,nav=nav,value=load(i['draft']),result=result,ref=ref,now=now())
 
 
@@ -695,7 +731,7 @@ def api(op):
                 questions=listing(c),types=TYPES,
                 runs=allrows(c,"""select runs.*,count(n) total,case when mode=? then sum(seen) else count(at) end completed
                     from runs join items on r=id group by id order by id desc""",MEMORY_MODE),
-                history=allrows(c,"select r,n,q,at,json_extract(result,'$.score') score from items where at is not null order by at desc,r desc,n"),
+                history=allrows(c,"select r,n,q,at,score,prior from attempt_history order by at desc,r desc,n,prior=0 desc,prior desc"),
                 connection=engine.public(),remote=bool(engine.current),vision=bool(engine.current.get('vision')),
                 log_path=diagnostics.log_path(),support=diagnostics.background_issue())
         if op=='delete-runs':
@@ -703,7 +739,7 @@ def api(op):
             check(isinstance(ids,list) and ids and all(type(i)==int and i>0 for i in ids),'请选择学习记录')
             selected=dump(sorted(set(ids)))
             where=' in (select value from json_each(?))'
-            affected=[r[0] for r in c.execute('select distinct q from items where at is not null and r'+where,(selected,))]
+            affected=[r[0] for r in c.execute('select distinct q from attempt_history where r'+where,(selected,))]
             count=c.execute('delete from runs where id'+where,(selected,)).rowcount
             for qid in affected:recompute_question_stats(c,qid)
             return dict(deleted=count)
@@ -834,7 +870,11 @@ def api(op):
             else:
                 c.execute('update questions set '+k+'=1-'+k+' where id=?',(d['id'],))
             row=get(c,'questions',d['id'])
-            return {k:row[k],'streak':row['streak']}
+            saved={k:row[k],'streak':row['streak']}
+            if k=='master':
+                mistakes=c.execute('select count(*) from attempt_history where q=? and score<100 and not skipped',(row['id'],)).fetchone()[0]
+                saved['frequent']=is_frequent(mistakes,row['master'])
+            return saved
         if op=='new':return newrun(c,d)
         if op=='retry':
             check(get(c,'files',d['f'])['state']=='解析失败')
