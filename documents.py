@@ -7,6 +7,155 @@ from PIL import Image,ImageOps
 FORMATS='pdf doc docx txt jpg jpeg png ppt pptx xls xlsx'.split()
 pdf_lock=threading.Lock()
 
+# Shared import/export schema. These assets also ship in signed online patches.
+TEMPLATE_TITLE='知序题目模板'
+OPTION_FIELDS=['选项'+k for k in 'ABCDEFGH']
+TEMPLATE_FIELDS=['题型','学科','章节','知识点','题干','标准答案','解析',*OPTION_FIELDS]
+
+def template_examples():
+    import json
+    raw=(Path(__file__).parent/'static/template_examples.txt').read_text('utf8')
+    return [dict(zip(TEMPLATE_FIELDS,[ty,'计算机基础',chapter,topic,stem,answer,note,*options]))
+            for ty,chapter,topic,stem,options,answer,note in json.loads(raw)]
+
+def template_text(row):
+    fields=['题型','学科','章节','知识点','题干',*OPTION_FIELDS,'标准答案','解析']
+    return '\n'.join('【'+key+'】'+row[key] for key in fields if key in row and (row[key] or key not in OPTION_FIELDS))+'\n【结束】'
+
+def template_file(fmt):
+    if fmt=='docx':
+        import base64
+        return base64.b64decode((Path(__file__).parent/'static/template_word.txt').read_bytes())
+    if fmt=='txt':
+        intro=('# '+TEMPLATE_TITLE+'\n复制从题型到结束的整段，保留字段名和结束标记。未改动的示例自动跳过。\n'
+               '每题填写学科、题型、题干、标准答案。章节、知识点和解析可留空。选择题可填写选项 A 至 H。\n'
+               '多行内容直接换行，行首的【】仅用于字段标签。请保存为 UTF-8。')
+        return ('\n\n'.join([intro,*map(template_text,template_examples())])+'\n').encode('utf-8-sig')
+    if fmt!='xlsx':raise ValueError('请选择 Word、Excel 或 TXT 模板')
+    from openpyxl import Workbook
+    from openpyxl.styles import Font,Alignment,PatternFill
+    from openpyxl.worksheet.datavalidation import DataValidation
+    from openpyxl.utils import get_column_letter
+    from engine import TYPES
+    book=Workbook()
+    book.properties.creator='知序刷题'
+    ws=book.active
+    ws.title='题目录入'
+    ws.freeze_panes='C4'
+    ws.sheet_view.showGridLines=False
+    for i,width in enumerate([19,18,24,20,50,42,46]+[22]*8,1):
+        ws.column_dimensions[get_column_letter(i)].width=width
+    ws.append([TEMPLATE_TITLE])
+    ws.append(['一行一题，保留前 3 行。可改写示例或在下方新增，未改动的示例会跳过。单选填 B，多选填 AC，多空用中文分号分隔。'])
+    ws.append(TEMPLATE_FIELDS)
+    for row in template_examples():ws.append([row.get(k,'') for k in TEMPLATE_FIELDS])
+    for i in range(1,31):
+        ws.row_dimensions[i].height=({1:38,2:34,3:28,10:108,14:106}.get(i,78 if i<=15 else 46))
+        for j in range(1,len(TEMPLATE_FIELDS)+1):
+            cell=ws.cell(i,j)
+            heading=i<=3 and i!=2
+            bg=('183567' if i==1 else 'E8EFFC' if i==2 else ('086252' if j==6 else '2955A2') if heading
+                else ('DEF4EB' if i%2 else 'EAF9F3') if j==6 else 'EFF4FD' if i%2 else 'F9FBFF')
+            cell.fill=PatternFill('solid',fgColor=bg)
+            cell.font=Font(name='微软雅黑',size=15 if i==1 else 10,bold=heading,color='FFFFFF' if heading else '075448' if j==6 else '1B3556')
+            cell.alignment=Alignment(wrap_text=True,vertical='center',horizontal='left',indent=1)
+            if i>3:cell.number_format='@'
+    ws.merge_cells('A1:G1')
+    ws.merge_cells('A2:G2')
+    menu=DataValidation(type='list',formula1='"'+','.join(TYPES)+'"',allow_blank=True,showErrorMessage=True)
+    menu.error='请在下拉列表中选择题型'
+    ws.add_data_validation(menu)
+    menu.add('A4:A1048576')
+    out=io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+class TemplateError(ValueError):pass
+
+def template_rows(path):
+    """Return (location, fields) records or None for ordinary study material."""
+    suffix=path.suffix.lower()
+    if suffix=='.txt':
+        with path.open('rb') as f:
+            if TEMPLATE_TITLE.encode() not in f.read(160):return None
+        try:text=path.read_text('utf-8-sig')
+        except UnicodeError:raise TemplateError('请将 TXT 模板保存为 UTF-8')
+        rows=[]
+        row={}
+        for i,line in enumerate(text.splitlines(),1):
+            m=re.match(r'^\s*【([^】]+)】(.*)$',line)
+            if not m:
+                if row:row[key]+='\n'+line
+                elif rows and line.strip():raise TemplateError(f'第 {i} 行内容不在题型与结束标记之间')
+                continue
+            key,value=m.groups()
+            if key=='结束':
+                if value.strip() or not row:raise TemplateError(f'第 {i} 行结束标记位置有误')
+                rows.append((f'第 {first} 行',row))
+                row={}
+                continue
+            if not row:
+                if key!='题型':raise TemplateError(f'第 {i} 行需要先填写【题型】')
+                first=i
+            if key not in TEMPLATE_FIELDS or key in row:raise TemplateError(f'第 {i} 行字段未知或重复，请检查字段名和结束标记')
+            row[key]=value
+        if row:raise TemplateError(f'第 {first} 行开始的题目缺少【结束】')
+        return rows
+    if suffix not in ('.docx','.xlsx'):return None
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            part='word/document.xml' if suffix=='.docx' else 'xl/worksheets/sheet1.xml'
+            if part not in z.namelist():return None
+            if suffix=='.xlsx' and 'xl/sharedStrings.xml' in z.namelist():
+                with z.open('xl/sharedStrings.xml') as f:shared=f.read(16384)
+            else:shared=b''
+            with z.open(part) as f:head=f.read(65536)
+            import html
+            signature=html.unescape((head+shared).decode('utf8','ignore'))
+            if TEMPLATE_TITLE not in signature and not all(k in signature for k in ['题型','标准答案','题干','知识点','学科']):return None
+            images=any(n.startswith('xl/media/') for n in z.namelist())
+    except zipfile.BadZipFile:return None
+    rows=[]
+    if suffix=='.docx':
+        import docx
+        doc=docx.Document(path)
+        if not any(TEMPLATE_TITLE in p.text for p in doc.paragraphs) and doc.core_properties.title!=TEMPLATE_TITLE:return None
+        for i,table in enumerate(doc.tables,1):
+            label=f'第 {i} 张表'
+            row={}
+            for r in table.rows:
+                cells=r.cells
+                if len(cells)!=2:raise TemplateError(label+'应保留字段名和内容两列')
+                key=cells[0].text.strip().replace(' ','')
+                if not key and not cells[1].text.strip():continue
+                if key not in TEMPLATE_FIELDS or key in row:raise TemplateError(label+'字段未知或重复，请复制整张表来新增题目')
+                if cells[1]._tc.xpath('.//w:drawing|.//w:pict|.//w:tbl|.//m:oMath'):
+                    raise TemplateError(label+'含图片、嵌套表格或公式对象，请转成文字。参考图可在导入后添加')
+                row[key]=cells[1].text
+            rows.append((label,row))
+    else:
+        import openpyxl
+        book=openpyxl.load_workbook(path,read_only=True,data_only=False,keep_links=False)
+        try:
+            if not any(s['A1'].value==TEMPLATE_TITLE for s in book):return None
+            if images:raise TemplateError('Excel 模板含图片，请先填文字，导入后可添加答案图片')
+            for ws in book:
+                if ws['A1'].value!=TEMPLATE_TITLE:raise TemplateError('请把所有题目填在模板工作表中，删除无关工作表')
+                cells=ws.iter_rows(min_row=3)
+                header=[str(c.value or '').strip() for c in next(cells,())]
+                if sorted(filter(bool,header))!=sorted(TEMPLATE_FIELDS):raise TemplateError('请保留第 3 行的全部模板列名')
+                for i,values in enumerate(cells,4):
+                    row={}
+                    for key,cell in zip(header,values):
+                        if cell.value is None:continue
+                        if not key or cell.data_type in ('f','e'):
+                            raise TemplateError(f'{ws.title} 第 {i} 行有未命名列、公式或错误值，请使用纯文本')
+                        row[key]=str(cell.value)
+                    if row:rows.append((f'{ws.title} 第 {i} 行',row))
+        finally:book.close()
+    return rows
+
 def preview(path,num):
     if path.suffix in ('.jpg','.jpeg','.png'):
         return ImageOps.exif_transpose(Image.open(path)).convert("RGB")

@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后按提示重启，未显示重启按钮的旧版请退出再打开。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n- 新增易错题专项，累计答错 2 次加入重点复习，连对 3 次移出。重做本题保留作答历史。\n- 新增「打乱选项」，支持单选和多选，练习、背题和模拟考试均可开启。\n- 练习中可以在答题卡切换选项顺序，已选内容和判分保持一致。续做时沿用本轮顺序。\n- 按屏幕字母或数字快捷作答，反馈同时标注本轮答案和原题答案。'
+    notes+='\n\n- 导入前可查看 12 种题型示例，下载 Word、Excel 和 TXT 题目模板。\n- 模板按字段读取学科、题型、题干、选项、标准答案和解析，无需调用 AI。支持多学科和多行代码。\n- 可勾选「只按模板导入」。缺少必填内容或答案格式冲突时提示修改位置，未修改的示例自动跳过。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes

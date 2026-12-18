@@ -38,6 +38,8 @@ async function report(id){
  if(r.error){main.innerHTML=title+card('解析失败',esc(r.error)+(r.log_path?'<p>请将以下 log 文件发送给开发者：</p><pre>'+esc(r.log_path)+'</pre>':''),button('重试','retry()'));paint();return}
  const diff=r.detected-count
  main.innerHTML=title+metrics([['scan-text','识别候选',r.detected,'编号行 '+r.numbered+' · AI 建议 '+r.ai+(r.generated?' · 知识点出题 '+r.generated:'')],['list-checks','已提取',count,'已分类 '+qs.filter(q=>q.type).length+' 题','green'],['link','已匹配',qs.filter(q=>q.status=='已确认').length,'暂无答案 '+qs.filter(q=>q.status=='暂无标准答案').length+' 题','violet'],['circle-alert','待确认',pendingRows.length,'AI 失败 '+r.failed+' 段 · 读取异常或空页 '+r.issues.filter(x=>x[1].includes('空页')).length,'orange']])+
+ (r.template?card('模板直读',tag('导入时已逐题核对 '+r.verified+' 题','green')+
+  '<p>题干、选项和标准答案已按字段保存，跳过 '+r.skipped_examples+' 道未修改的示例。每题对应一页原文，未调用 AI。请自行核实原答案是否正确。</p>'):'')+
  healthCard(r.health||[])+
  card('完整性核对', '<p>'+(f.checked?tag(r.batch_checked?'已核对 · 批量核对':'已核对 · 导入完成','green'):tag('待核对','orange')+' '+batchButton([f]))+'　共 '+f.total+' 页，'+(diff>0?'比识别候选少 '+diff+' 题':diff<0?'已补录 '+(-diff)+' 题':'候选与提取数一致')+'。候选数无法证明没有漏题，请逐页检查原件。</p><div class="row wrap">'+S.types.map(t=>tag(t+' '+qs.filter(q=>q.type==t).length)).join('')+'</div>'+
  (r.issues.length?'<details><summary>待核对片段与页面提示 · '+r.issues.length+'</summary>'+r.issues.map(([p,s])=>'<p>'+link('第 '+p+' 页','source('+id+','+p+')')+' '+esc(s)+'</p>').join('')+'</details>':'')+
@@ -49,7 +51,7 @@ async function report(id){
 }
 async function retry(){await api('retry',{f:bid});render(true)}
 async function reparseFile(){
- if(!confirm('重新解析这份资料，并对纯知识点自动出题？已手动核对的题目将保留。'))return
+ if(!confirm(currentReport.template?'重新按模板读取这份资料？已手动核对的题目将保留。':'重新解析这份资料，并对纯知识点自动出题？已手动核对的题目将保留。'))return
  await api('reparse',{f:bid});render(true)
 }
 async function checkFile(){

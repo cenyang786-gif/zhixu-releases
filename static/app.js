@@ -408,13 +408,45 @@ function restoreImport(){
  modal.scrollTop=draft.scroll
  paint()
 }
+function templatePanel(){
+ const formats=[['docx','Word'],['xlsx','Excel'],['txt','TXT']]
+ return '<section class="templates" aria-label="下载题目模板">'+
+  '<div class="templateTip">'+icon('file-text',19)+'<b>建议先按模板编辑文件，再上传</b></div>'+
+  '<small>题干、答案分开填，减少错配。普通资料也可直接上传。</small>'+
+  '<div class="row between wrap"><b>下载题目模板</b>'+
+  '<button class="link" type="button" aria-expanded="false" aria-controls="templateSample" onclick="showTemplate(this)">查看 12 种题型示例</button></div>'+
+  '<div class="templateLinks">'+formats.map(([ext,title])=>'<a class="btn" download href="/templates/'+ext+'">'+icon('download',15)+title+'</a>').join('')+'</div>'+
+  '<label class="row"><input type="checkbox" id="templateOnly">只按模板导入，格式不符时停止</label>'+
+  '<small>规范模板直接读取，不调用 AI。未修改的示例会跳过。</small>'+
+  '<div id="templateSample" hidden><small>Word 每题一张表，Excel 每题一行，TXT 每题一段。</small>'+field('题型示例',sel('sampleType',S.types,S.types[0],'','sampleOfType()'))+
+  '<div id="sampleBody"></div><small>保留模板标题和字段名，未改动的示例会跳过。学科可以逐题填写，上传时手动指定学科将覆盖整份文件。画图题先写作图要点，导入后可补充答案图片。</small></div></section>'
+}
+let templateExamples
+async function showTemplate(btn){
+ const box=$('#templateSample')
+ box.hidden=!box.hidden
+ btn.setAttribute('aria-expanded',String(!box.hidden))
+ btn.textContent=box.hidden?'查看 12 种题型示例':'收起示例'
+ if(box.hidden)return
+ try{
+  templateExamples??=await (await fetch('/static/template_examples.txt')).json()
+  if(box.isConnected)sampleOfType()
+ }catch{box.querySelector('#sampleBody').textContent='示例加载失败，请重新展开或直接下载模板。'}
+}
+function sampleOfType(){
+ if(!templateExamples)return
+ const [,chapter,topic,stem,options,answer,note]=templateExamples.find(row=>row[0]===$('#sampleType').value)
+ $('#sampleBody').innerHTML=tiny('计算机基础 · '+esc(chapter)+' · '+esc(topic))+
+  '<b>题干</b><div>'+esc(stem)+'</div>'+options.map((t,i)=>'<div>'+String.fromCharCode(65+i)+'. '+esc(t)+'</div>').join('')+
+  '<div class="sampleKey"><b>标准答案</b><div>'+esc(answer)+'</div></div>'+tiny('解析　'+esc(note))
+}
 function upload(id=0,initialBatch){
  if(importDraft){
   restoreImport()
   if(initialBatch)$('#uploads').appendBatch(initialBatch)
   return
  }
- pop('导入学习资料',field('导入到',names('target',S.banks,id,'新建题库','targetName()'))+
+ pop('导入学习资料',templatePanel()+field('导入到',names('target',S.banks,id,'新建题库','targetName()'))+
   '<div id="nameBox">'+field('新题库名称',inp('newName'))+'</div>'+
   '<div class="drop">'+icon('cloud-upload',32)+'<b>拖放文件或文件夹到这里</b>'+
   '<div class="row">'+button('选择文件',"document.getElementById('uploads').click()",'file-up')+
@@ -463,6 +495,8 @@ function upload(id=0,initialBatch){
 function targetName(){$('#nameBox').hidden=!!$('#target').value}
 async function sendFiles(btn){
  const files=[...$('#uploads').files],data=new FormData()
+ const templateOnly=$('#templateOnly').checked
+ if(templateOnly)data.append('template_only','1')
  if(!files.length)return say('请选择资料')
  if(files.length>499)return say('每批最多 499 份资料，请分批导入')
  if(files.reduce((sum,f)=>sum+f.size,0)>=512*1024*1024)return say('本批资料超过 512 MB，请分批导入')
@@ -474,6 +508,7 @@ async function sendFiles(btn){
  async function worker(){
   while(!failure&&next<files.length){
    const i=next++,part=new FormData()
+   if(templateOnly)part.append('template_only','1')
    part.append('files',files[i],files[i].name)
    try{
     tokens[i]=(await api('file',part)).token
@@ -632,7 +667,7 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.16'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.17'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')

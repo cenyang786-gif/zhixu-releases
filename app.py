@@ -88,6 +88,12 @@ upload_slots=threading.BoundedSemaphore(IMPORT_LIMIT)
 upload_lock=threading.Lock()
 uploads={}
 
+@app.get('/templates/<fmt>')
+def download_template(fmt):
+    if fmt not in ('docx','xlsx','txt'):abort(404)
+    return send_file(io.BytesIO(documents.template_file(fmt)),as_attachment=True,
+                     download_name=documents.TEMPLATE_TITLE+'.'+fmt)
+
 def stage_file(f,folder):
     name=Path(f.filename).name
     check(Path(name).suffix.lower()[1:] in documents.FORMATS,'不支持该文件格式')
@@ -97,6 +103,11 @@ def stage_file(f,folder):
         while chunk:=f.read(1024*1024):
             digest.update(chunk)
             out.write(chunk)
+    try:
+        template=read_template(path,0)
+        if request.form.get('template_only')=='1' and not template:
+            raise documents.TemplateError('无法确认模板结构。请保留下载文件的标题、字段名和格式，或关闭「只按模板导入」。')
+    except documents.TemplateError as exc:raise ValueError(name+' · '+str(exc)) from exc
     return name,path,digest.hexdigest()
 
 @app.post('/upload/file')

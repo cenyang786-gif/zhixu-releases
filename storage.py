@@ -1,5 +1,5 @@
 from pathlib import Path
-import os,sqlite3,json,time,threading,uuid,hashlib
+import os,sqlite3,json,time,threading,uuid,hashlib,re
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 import grade,documents,extract,word_import,engine,subjects,knowledge
@@ -209,6 +209,7 @@ def match(c,b):
     original={}
     for i,q,subject in qs:
         q['candidates']=[a for a in q['candidates'] if a['method']!='题号匹配']
+        if q.get('template'):continue
         index.setdefault((subject,q['num']),[]).append(q)
         original.setdefault((q['file'],q['num']),[]).append(q)
     for f in fs:
@@ -236,6 +237,7 @@ def match(c,b):
                 q['candidates'].append(dict(a,uncertain=a['uncertain'] or len(choices)!=1 or a['file']!=q['file'] or bool(a['chapter'] and q['chapter'] and not same)))
         c.execute('update files set report=? where id=?',(dump(report),f['id']))
     for i,q,subject in qs:
+        if q.get('template'):continue
         src=q.get('source')
         if src and src['file']!=q['file'] and by_file.get(src['file'])!=subject:
             q.update(manual=False,review=True,status='答案待确认',answer='',analysis='',source=None)
@@ -247,6 +249,109 @@ def match(c,b):
             c.execute("update files set checked=0,state='待核对' where id=?",(q['file'],))
         setq(c,i,q)
 
+def read_template(path,fid):
+    """Validate the complete file before any questions are committed."""
+    rows=documents.template_rows(path)
+    if rows is None:return None
+    options=documents.OPTION_FIELDS
+    def signature(row):
+        return tuple(row.get(k,'').strip() for k in documents.TEMPLATE_FIELDS)
+    samples={signature(x) for x in documents.template_examples()}
+    pages,questions,errors=[],[],[]
+    skipped=0
+    for location,raw in rows:
+        row={k:v.replace('\r\n','\n').strip() for k,v in raw.items()}
+        if not any(row.values()):continue
+        if signature(row) in samples:
+            skipped+=1
+            continue
+        try:
+            missing=[k for k in ['学科','题型','题干','标准答案'] if not row.get(k)]
+            if missing:raise ValueError('请填写'+'、'.join(missing))
+            subject=subjects.clean(row['学科'])
+            ty=row['题型']
+            if ty not in TYPES:
+                ty={'单选':'单项选择题','单选题':'单项选择题','多选':'多项选择题','多选题':'多项选择题',
+                    '判断':'判断题','填空':'填空题','简答':'简答题','绘图题':'画图题','名词解释':'名词解释题'}.get(ty)
+            if ty not in TYPES:raise ValueError('题型不在模板的 12 种题型中')
+            stem=row['题干']
+            answer=row['标准答案']
+            opts=[row.get(k,'') for k in options]
+            while opts and not opts[-1]:opts.pop()
+            if ty in TYPES[:2]:
+                if len(opts)<2 or not all(opts):raise ValueError('选项必须从 A 开始连续填写，至少两项')
+                if len(set(opts))!=len(opts):raise ValueError('有重复的选项内容')
+                key=extract.selection_letters(answer)
+                if not key or not set(key)<=set('ABCDEFGH'[:len(opts)]):
+                    raise ValueError('标准答案应为已填写的选项字母')
+                if (ty==TYPES[0])!=(len(key)==1):raise ValueError('单选只填一个字母，多选至少填写两个不同字母')
+                answer=key
+            elif opts:raise ValueError('非选择题请清空选项列')
+            elif ty==TYPES[2]:
+                truth=extract.truth_value(answer)
+                if truth is None:raise ValueError('判断题答案请填正确或错误')
+                answer='正确' if truth else '错误'
+            elif ty==TYPES[3]:
+                if not re.search(r'_{2,}|＿{2,}|[（(]\s*[)）]',stem):raise ValueError('填空题请用 ____ 标出空格')
+                if grade.blanks(stem)!=len(re.split('[；;]',answer)) or not all(s.strip() for s in re.split('[；;]',answer)):
+                    raise ValueError('填空数量和答案数量不一致，请按顺序用中文分号分隔')
+        except ValueError as exc:
+            errors.append(location+'，'+str(exc))
+            continue
+        n=len(questions)+1
+        pages.append((documents.template_text(row),'知序模板 · '+location))
+        src=dict(file=fid,page=n,method='模板标准答案',answer=answer,original_answer=row['标准答案'],
+                 analysis=row.get('解析',''),uncertain=False)
+        q=dict(file=fid,page=n,num=str(n),body=stem,type=ty,declared=ty,chapter=row.get('章节',''),
+               topic=row.get('知识点',''),analysis=src['analysis'],answer=answer,source=src,candidates=[src],
+               review=False,status='已确认',template=True,template_subject=subject)
+        if opts:
+            q.update(edited_options=opts,edited_stem=stem,choice_hint=ty)
+            q['body']=extract.display_body(q)
+        questions.append(q)
+    if errors:
+        raise documents.TemplateError(f'模板有 {len(errors)} 处需修改。'+'。'.join(errors[:4]))
+    if not questions:raise documents.TemplateError('没有可导入的新题。请替换模板示例或新增题目后再上传。')
+    return pages,dict(questions=questions,detected=len(questions),numbered=len(questions),ai=0,failed=0,
+                      issues=[],keys=[],template=True,skipped_examples=skipped)
+
+def insert_question(c,b,f,q):
+    override=q.get('template_subject','')
+    if override==f['subject'] or f['subject_reason']=='手动指定':override=''
+    put(c,'questions',b=b,f=f['id'],data=dump(q),subject_override=override)
+
+def verify_template(c,f,qs,report):
+    stored=allrows(c,'select data,subject_override from questions where f=? order by id',f['id'])
+    if len(stored)!=len(qs):
+        raise documents.TemplateError('模板题数与保存结果不一致，已取消本次导入')
+    for index,(expected,row) in enumerate(zip(qs,stored),1):
+        subject=f['subject'] if f['subject_reason']=='手动指定' else expected['template_subject']
+        if load(row['data'])!=expected or (row['subject_override'] or f['subject'])!=subject:
+            raise documents.TemplateError(f'第 {index} 题保存结果不一致，已取消本次导入')
+    report['verified']=len(stored)
+
+def parse_material(f,pages,progress,subj):
+    fid=f['id']
+    try:
+        report=word_import.structured(ROOT/f['path'],pages,fid)
+    except Exception as exc:
+        if diagnostics.permission_error(exc):raise
+        diagnostics.record(logging.WARNING, f'using fallback parser file={fid}', exc)
+        report=None
+    if report is None:
+        report=extract.parse(pages,fid,lambda n,total:progress(f'云端识别 · 第 {n+1}–{min(n+80,total)} 行 / {total}'))
+    qs=report.pop('questions')
+    # Never rewrite a numbered question that has a corresponding answer key.
+    keyed={a['num'] for a in report.get('keys',[]) if a.get('num')}
+    targets=[q for q in qs if q.get('num') not in keyed] if qs else qs
+    gen_count,gen_issues=(0,[]) if keyed and not targets else knowledge.enrich_questions(targets,pages,fid,subject=subj,progress=progress)
+    if gen_count:
+        report['generated']=gen_count
+        report['detected']=max(report.get('detected',0),len(qs))
+    if gen_issues:
+        report.setdefault('issues',[]).extend(gen_issues)
+    return qs,report
+
 def import_file(fid):
     def progress(s):
         with db() as c:c.execute("update files set state=? where id=?",(s,fid))
@@ -254,44 +359,34 @@ def import_file(fid):
     try:
         with db() as c:f=get(c,'files',fid)
         progress('读取文件中')
-        pages=[]
-        for i,pair in enumerate(documents.pages(ROOT/f['path']),1):
-            pages.append(pair)
-            progress(f'读取第 {i} 页')
-        if not pages:raise ValueError('文件中没有页面')
-        auto=None
-        if f['subject_reason']!='手动指定':
-            progress('识别学科')
-            with db() as c:known=subject_names(c,f['b'])
-            auto=subjects.infer(f['name'],'\n'.join(s for s,_ in pages),known,cloud=True)
-        progress('读取题号与原文标记')
-        try:
-            report=word_import.structured(ROOT/f['path'],pages,fid)
-        except Exception as exc:
-            if diagnostics.permission_error(exc):raise
-            diagnostics.record(logging.WARNING, f'using fallback parser file={fid}', exc)
-            report=None
-        if report is None:
-            report=extract.parse(pages,fid,lambda n,total:progress(f'云端识别 · 第 {n+1}–{min(n+80,total)} 行 / {total}'))
-        qs=report.pop('questions')
-        subj=auto[0] if auto else f['subject']
-        # Never rewrite a numbered question that has a corresponding answer key.
-        keyed={a['num'] for a in report.get('keys',[]) if a.get('num')}
-        targets=[q for q in qs if q.get('num') not in keyed] if qs else qs
-        gen_count,gen_issues=(0,[]) if keyed and not targets else knowledge.enrich_questions(targets,pages,fid,subject=subj,progress=progress)
-        if gen_count:
-            report['generated']=gen_count
-            report['detected']=max(report.get('detected',0),len(qs))
-        if gen_issues:
-            report.setdefault('issues',[]).extend(gen_issues)
+        template=read_template(ROOT/f['path'],fid)
+        if template:
+            pages,report=template
+            qs=report.pop('questions')
+            auto=(qs[0]['template_subject'],'模板学科') if f['subject_reason']!='手动指定' else None
+        else:
+            pages=[]
+            for i,pair in enumerate(documents.pages(ROOT/f['path']),1):
+                pages.append(pair)
+                progress(f'读取第 {i} 页')
+            if not pages:raise ValueError('文件中没有页面')
+            auto=None
+            if f['subject_reason']!='手动指定':
+                progress('识别学科')
+                with db() as c:known=subject_names(c,f['b'])
+                auto=subjects.infer(f['name'],'\n'.join(s for s,_ in pages),known,cloud=True)
+            progress('读取题号与原文标记')
+            qs,report=parse_material(f,pages,progress,auto[0] if auto else f['subject'])
         with db(True) as c:
             b=get(c,'files',fid)['b']
             if auto:
                 c.execute("update files set subject=?,subject_reason=? where id=? and subject_reason!='手动指定'",(*auto,fid))
             c.executemany('insert into pages values(?,?,?,?)',((fid,i,t,m) for i,(t,m) in enumerate(pages,1)))
-            for q in qs:put(c,'questions',b=b,f=fid,data=dump(q))
+            f=get(c,'files',fid)
+            for q in qs:insert_question(c,b,f,q)
+            if template:verify_template(c,f,qs,report)
             c.execute("update files set state='待核对',report=? where id=?",(dump(report),fid))
-            match(c,b)
+            if not template:match(c,b)
         diagnostics.record(logging.INFO, f'import completed file={fid}')
     except Exception as e:
         import_failed(fid,e)
@@ -299,6 +394,7 @@ def import_file(fid):
 def import_failed(fid,exc):
     diagnostics.background_failure(f'import failed file={fid}',exc)
     text='资料解析失败。请重试，若仍失败请将 log 文件发送给开发者。'
+    if isinstance(exc,documents.TemplateError):text=str(exc)
     if diagnostics.permission_error(exc):text=diagnostics.ADMIN
     try:
         with db() as c:c.execute("update files set state='解析失败', report=? where id=?",(dump(dict(error=text,log_path=diagnostics.log_path())),fid))
@@ -332,24 +428,15 @@ def reparse_file(fid):
         if not pages:
             return import_file(fid)
         progress('重新解析题号与原文标记')
-        try:
-            report=word_import.structured(ROOT/f['path'],pages,fid)
-        except Exception as exc:
-            if diagnostics.permission_error(exc):raise
-            diagnostics.record(logging.WARNING, f'using fallback parser file={fid}', exc)
-            report=None
-        if report is None:
-            report=extract.parse(pages,fid,lambda n,total:progress(f'云端识别 · 第 {n+1}–{min(n+80,total)} 行 / {total}'))
-        qs=report.pop('questions')
-        # Never rewrite a numbered question that has a corresponding answer key.
-        keyed={a['num'] for a in report.get('keys',[]) if a.get('num')}
-        targets=[q for q in qs if q.get('num') not in keyed] if qs else qs
-        gen_count,gen_issues=(0,[]) if keyed and not targets else knowledge.enrich_questions(targets,pages,fid,subject=f['subject'],progress=progress)
-        if gen_count:
-            report['generated']=gen_count
-            report['detected']=max(report.get('detected',0),len(qs))
-        if gen_issues:
-            report.setdefault('issues',[]).extend(gen_issues)
+        template=read_template(ROOT/f['path'],fid)
+        if load(f['report']).get('template') and not template:
+            raise documents.TemplateError('模板结构已变化，请核对原文件后重新导入')
+        if template:
+            pages,report=template
+            qs=report.pop('questions')
+            report['verified']=load(f['report']).get('verified',0)
+        else:
+            qs,report=parse_material(f,pages,progress,f['subject'])
         with db(True) as c:
             b=get(c,'files',fid)['b']
             existing=allrows(c,'select id,data from questions where f=? order by id',fid)
@@ -368,10 +455,10 @@ def reparse_file(fid):
                 kept_bodies={load(r['data']).get('body') for r in existing if r['id'] in answered}
                 for q in qs:
                     if q.get('body') not in kept_bodies:
-                        put(c,'questions',b=b,f=fid,data=dump(q))
+                        insert_question(c,b,f,q)
                 if affected:compact_runs(c,affected)
             c.execute("update files set state='待核对',checked=0,report=? where id=?",(dump(report),fid))
-            match(c,b)
+            if not template:match(c,b)
         diagnostics.record(logging.INFO, f'reparse completed file={fid}')
     except Exception as e:
         import_failed(fid,e)
@@ -440,8 +527,8 @@ def inspect_questions(c,f):
     fid=f['id']
     pages=[(r['txt'],r['mode']) for r in allrows(c,'select txt,mode from pages where f=? order by p',fid)]
     path=ROOT/(f.get('path') or '')
-    report=None
-    if path.suffix=='.docx' and path.is_file():
+    report={'questions':[]} if load(f['report']).get('template') else None
+    if report is None and path.suffix=='.docx' and path.is_file():
         try:report=word_import.structured(path,pages,fid)
         except Exception as exc:diagnostics.record(logging.WARNING,'inspection using fallback parser',exc)
     if not report:report=extract.parse(pages,fid,use_ai=False)

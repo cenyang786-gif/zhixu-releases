@@ -79,7 +79,7 @@ async function previewSubjects(rows,remove){
   old.value=sameFolder?folder:files.length>1?'综合复习 · '+new Date().toLocaleDateString('zh-CN'):files[0].name.replace(/\.[^.]+$/,'')
   old.dataset.auto=old.value
  }
- area.innerHTML='<div class="row between"><b>按文件分学科</b>'+tiny(files.length+' 份资料')+'</div>'+tiny('可直接修改学科。留空时会在导入后参考标题和正文。')+
+ area.innerHTML='<div class="row between"><b>按文件分学科</b>'+tiny(files.length+' 份资料')+'</div>'+tiny('模板按每题填写的学科分类。这里手动指定学科会覆盖整份文件。')+
  '<div class="fileCourses">'+files.map((f,i)=>{
   const dup=S.files.find(x=>x.name===f.name)
   const path=rows[i].path

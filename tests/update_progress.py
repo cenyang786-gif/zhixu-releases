@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
     manifest=(release/'update.json').read_bytes()
     assert updates.verify(manifest,cfg)['version']==latest
     updates.ROOT=folder
-    (folder/updates.CONFIG).write_text(json.dumps(dict(cfg,version='1.3.15')))
+    (folder/updates.CONFIG).write_text(json.dumps(dict(cfg,version='1.3.16')))
     # A slow transport makes the intermediate byte count deterministic.
     paused=threading.Event()
     resume=threading.Event()
