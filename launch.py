@@ -1,6 +1,7 @@
 """Shared entry point for the Windows desktop and browser launchers."""
 import hashlib
 import http.client
+import logging
 import mmap
 import os
 from pathlib import Path
@@ -75,4 +76,16 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    from updates import diagnostics
+    diagnostics.record(logging.INFO, 'launcher started')
+    try:
+        main()
+    except Exception as exc:
+        diagnostics.record(logging.ERROR, 'launcher failed', exc)
+        if log := diagnostics.log_path():
+            print('ZHIXU_LOG '+log, flush=True)
+        if os.getenv('STUDY_WINDOW') != '1':
+            print('题库服务启动失败。若目录不可写，'+diagnostics.ADMIN, flush=True)
+            if log:
+                print('请将此日志文件发送给开发者：'+log, flush=True)
+        raise

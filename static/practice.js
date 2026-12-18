@@ -102,8 +102,8 @@ function readValue(){
 }
 function cache(){
  if(!current||current.run.mode===memoryMode||current.run.done||current.result||busy||!$('#work'))return
- const value=readValue(),r=current.run.id,n=current.run.pos
- saving=saving.catch(()=>{}).then(()=>api('session',{r,n,op:'draft',value})).catch(e=>{say('草稿未保存 · '+e.message);throw e})
+ const value=readValue(),snapshot=current,{id:r,pos:n}=current.run,q=current.q.id
+ saving=saving.catch(()=>{}).then(()=>api('session',{r,n,q,op:'draft',value})).then(()=>{snapshot.value=value}).catch(e=>{say('草稿未保存 · '+e.message);throw e})
 }
 async function move(op,n){
  if(busy||!current)return
@@ -121,7 +121,7 @@ async function move(op,n){
  const wait=setTimeout(()=>{if($('#wait'))$('#wait').textContent='正在批改，请稍候…'},500)
  try{
   await saving
-  const data=await api('session',{r,n:n??here,op,value})
+  const data=await api('session',{r,n:n??here,q:current.q.id,op,value})
   if(data.run.done&&activeRunId===r)activeRunId=0
   if(memory&&op==='end-practice'&&route==='practice'&&bid==r)return leave()
   if(route=='practice'&&bid==r){
@@ -255,7 +255,23 @@ function toggleMemoryAnswer(){
  btn.setAttribute('aria-expanded',String(!answer.hidden))
  btn.textContent=answer.hidden?'显示答案':'收起答案'
 }
-function drawMemory({run,q,nav,ref}){
+// Rendering replaces the entire card. Restore its own scroll position before
+// measuring the active button, without moving the surrounding question page.
+function followNumber(previous=0){
+ const grid=$('.navigator .numbers'),active=grid?.querySelector('.here')
+ if(!active)return
+ active.setAttribute('aria-current','step')
+ grid.scrollTop=previous
+ const bounds=grid.getBoundingClientRect(),item=active.getBoundingClientRect()
+ const top=bounds.top+grid.clientTop,bottom=top+grid.clientHeight
+ if(item.top<top+3||item.bottom>bottom-3){
+  grid.scrollTop+=(item.top+item.bottom-top-bottom)/2
+ }
+}
+window.addEventListener('resize',()=>{
+ if(route==='practice')followNumber($('.navigator .numbers')?.scrollTop)
+})
+function drawMemory({run,q,nav,ref},scrollTop){
  const n=run.pos,total=nav.length,seen=nav.filter(i=>i.seen).length
  const choices=S.types.indexOf(q.type)<2&&q.options.length
  const stem=choices?q.stem:q.body
@@ -286,11 +302,11 @@ function drawMemory({run,q,nav,ref}){
   '</div><p id="count">已看 '+seen+' / '+total+' · 剩余 '+(total-seen)+'</p>'+progress(seen,total)+
   '<div class="numbers">'+nav.map(i=>'<button class="'+(i.seen?'filled ':'')+(i.n===n?'here':'')+'" onclick="move(\'read\','+i.n+')">'+(i.n+1)+'</button>').join('')+
   '</div>'+tiny('蓝底已看 · ← / → 切题 · V 显隐答案')+'</section></div>'
- const grid=$('.numbers')
- grid.scrollTop=$('.numbers .here').offsetTop-grid.offsetTop-grid.clientHeight/2
  paint()
+ followNumber(scrollTop)
 }
 function draw(data){
+ const scrollTop=current?.run.id===data.run.id?$('.navigator .numbers')?.scrollTop:0
  const before=question(data.q.id)
  if(before&&before.master!==data.q.master){
   before.master=data.q.master
@@ -301,7 +317,7 @@ function draw(data){
  const {run,q,nav,value,result,ref}=data,n=run.pos,total=nav.length,exam=!!run.deadline,live=exam&&!run.done
  const done=nav.filter(i=>live?i.filled:i.answered).length,marked=nav[n].marked
  clearInterval(ticker)
- if(run.mode===memoryMode)return drawMemory(data)
+ if(run.mode===memoryMode)return drawMemory(data,scrollTop)
  const group=collectionFor(run),ended=run.done&&done<total
  main.innerHTML=head(group?group.title+'练习':esc(runTitle(run)),(!live&&!group?button('切换模式',"setup("+run.b+",'"+esc(run.mode)+"','"+esc(run.subject||'')+"')",'sliders-horizontal'):'')+(!exam&&!run.done?button('结束做题',"move('end-practice')",'check'):'')+button(group?'返回'+group.title:'返回题库','leave()','arrow-left'),tiny((group?esc(bank(file(q.file).b)?.name):esc(run.mode))+' · '+(ended?'本轮已结束':run.done?'本轮已完成':done+' / '+total+' 题')))+
  (run.done?(exam?examReport(nav):practiceReport(nav)):'')+typeSwitchBar(run,live)+
@@ -333,6 +349,7 @@ function draw(data){
   ticker=setInterval(tick,500);tick()
  }
  paint()
+ followNumber(scrollTop)
 }
 function changed(){
  clearTimeout(autoSave)
@@ -488,7 +505,7 @@ function bindBoard(v){
  canvas.onpointerup=canvas.onpointercancel=()=>{active=false;changed()}
 }
 window.addEventListener('keydown',e=>{
- if(route!='practice'||!current||busy||modal.open||e.altKey||e.metaKey||e.isComposing)return
+ if(route!='practice'||!current||busy||modal.open||$('#supportDialog')?.open||e.altKey||e.metaKey||e.isComposing)return
  const el=document.activeElement
  const inText=el&&(el.tagName=='TEXTAREA'||el.tagName=='SELECT'||el.isContentEditable||(el.tagName=='INPUT'&&!['radio','checkbox','button','submit'].includes(el.type)))
  const {run,q,nav,result,ref}=current,n=run.pos,total=nav.length,exam=!!run.deadline,ty=S.types.indexOf(q.type)
@@ -506,6 +523,7 @@ window.addEventListener('keydown',e=>{
  }
  if(e.ctrlKey)return
  if(el?.matches('[data-mark]')&&(e.key==='Enter'||e.key===' '))return
+ if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))e.preventDefault()
  if(e.key=='ArrowLeft'&&n>0){e.preventDefault();return move('read',n-1)}
  if(e.key=='ArrowRight'&&n<total-1){e.preventDefault();return move('read',n+1)}
  if(e.key=='ArrowUp'||e.key=='ArrowDown'){

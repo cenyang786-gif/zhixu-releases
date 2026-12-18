@@ -4,6 +4,7 @@ runtime/
 dist/
 .env
 *.log
+log/
 __pycache__/
 tests/db/
 tests/tmp*/

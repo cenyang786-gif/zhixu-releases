@@ -1,8 +1,16 @@
 from pathlib import Path
-import os,sqlite3,json,time,threading,uuid,traceback,hashlib
+import os,sqlite3,json,time,threading,uuid,hashlib
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 import grade,documents,extract,word_import,engine,subjects,knowledge
+import updates
+# Legacy launchers load the updater before replacing files on disk. Pick up
+# the just-verified support module on the first start after such an upgrade.
+if not hasattr(updates,'diagnostics'):
+    import importlib
+    importlib.reload(updates)
+diagnostics=updates.diagnostics
+import logging
 from engine import TYPES
 ROOT=Path(os.getenv('STUDY_DATA','data')).resolve()
 ROOT.mkdir(parents=True,exist_ok=True)
@@ -32,7 +40,6 @@ def db(write=False):
 def backup_database():
     # Before the first migration on a new version, including wizard installs.
     if not DB.is_file() or not DB.stat().st_size:return
-    import updates
     version=updates.config()['version']
     updates.version(version)
     dest=ROOT/'backups'/('before-'+version+'.sqlite3')
@@ -222,6 +229,7 @@ def match(c,b):
 def import_file(fid):
     def progress(s):
         with db() as c:c.execute("update files set state=? where id=?",(s,fid))
+    diagnostics.record(logging.INFO, f'import started file={fid}')
     try:
         with db() as c:f=get(c,'files',fid)
         progress('读取文件中')
@@ -238,8 +246,9 @@ def import_file(fid):
         progress('读取题号与原文标记')
         try:
             report=word_import.structured(ROOT/f['path'],pages,fid)
-        except Exception:
-            traceback.print_exc()
+        except Exception as exc:
+            if diagnostics.permission_error(exc):raise
+            diagnostics.record(logging.WARNING, f'using fallback parser file={fid}', exc)
             report=None
         if report is None:
             report=extract.parse(pages,fid,lambda n,total:progress(f'云端识别 · 第 {n+1}–{min(n+80,total)} 行 / {total}'))
@@ -262,9 +271,18 @@ def import_file(fid):
             for q in qs:put(c,'questions',b=b,f=fid,data=dump(q))
             c.execute("update files set state='待核对',report=? where id=?",(dump(report),fid))
             match(c,b)
+        diagnostics.record(logging.INFO, f'import completed file={fid}')
     except Exception as e:
-        traceback.print_exc()
-        with db() as c:c.execute("update files set state='解析失败', report=? where id=?",(dump(dict(error=str(e)[:260])),fid))
+        import_failed(fid,e)
+
+def import_failed(fid,exc):
+    diagnostics.background_failure(f'import failed file={fid}',exc)
+    text='资料解析失败。请重试，若仍失败请将 log 文件发送给开发者。'
+    if diagnostics.permission_error(exc):text=diagnostics.ADMIN
+    try:
+        with db() as c:c.execute("update files set state='解析失败', report=? where id=?",(dump(dict(error=text,log_path=diagnostics.log_path())),fid))
+    except (OSError,sqlite3.Error) as error:
+        diagnostics.background_failure(f'could not update import status file={fid}',error)
 
 def mixed_runs(c,b):
     return [row[0] for row in c.execute('''select distinct i.r from items i
@@ -285,6 +303,7 @@ def compact_runs(c,affected):
 def reparse_file(fid):
     def progress(s):
         with db() as c:c.execute("update files set state=? where id=?",(s,fid))
+    diagnostics.record(logging.INFO, f'reparse started file={fid}')
     try:
         with db() as c:
             f=get(c,'files',fid)
@@ -294,8 +313,9 @@ def reparse_file(fid):
         progress('重新解析题号与原文标记')
         try:
             report=word_import.structured(ROOT/f['path'],pages,fid)
-        except Exception:
-            traceback.print_exc()
+        except Exception as exc:
+            if diagnostics.permission_error(exc):raise
+            diagnostics.record(logging.WARNING, f'using fallback parser file={fid}', exc)
             report=None
         if report is None:
             report=extract.parse(pages,fid,lambda n,total:progress(f'云端识别 · 第 {n+1}–{min(n+80,total)} 行 / {total}'))
@@ -331,9 +351,9 @@ def reparse_file(fid):
                 if affected:compact_runs(c,affected)
             c.execute("update files set state='待核对',checked=0,report=? where id=?",(dump(report),fid))
             match(c,b)
+        diagnostics.record(logging.INFO, f'reparse completed file={fid}')
     except Exception as e:
-        traceback.print_exc()
-        with db() as c:c.execute("update files set state='解析失败', report=? where id=?",(dump(dict(error=str(e)[:260])),fid))
+        import_failed(fid,e)
 
 def public(q):
     return dict({k:q.get(k) for k in ('num','file','page','body','type','chapter','topic','status','review','crop','generated','knowledge_source')},body=extract.display_body(q))
@@ -400,7 +420,7 @@ def inspect_questions(c,f):
     report=None
     if path.suffix=='.docx' and path.is_file():
         try:report=word_import.structured(path,pages,fid)
-        except Exception:traceback.print_exc()
+        except Exception as exc:diagnostics.record(logging.WARNING,'inspection using fallback parser',exc)
     if not report:report=extract.parse(pages,fid,use_ai=False)
     lookup=defaultdict(list)
     def key(q):return q['page'],q.get('chapter',''),q.get('num','')

@@ -13,17 +13,19 @@ using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyTitle("知序刷题")]
 [assembly: System.Reflection.AssemblyProduct("知序刷题")]
-[assembly: System.Reflection.AssemblyVersion("1.3.13.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.14.0")]
 
 class StudyWindow: Form {
     static readonly string Root=Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\');
     static readonly string Id=BitConverter.ToString(SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes(Root.ToLowerInvariant()))).Replace("-","").Substring(0,20).ToLowerInvariant();
     static readonly string Profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Zhixu","WebView-"+Id);
+    const string AdminHint="请使用管理员权限启动知序刷题（右键快捷方式，选择「以管理员身份运行」）。";
     static bool smoke;
     static string logPath=Path.Combine(Root,"desktop-test.log");
     WebView2 web;
     Process server;
     string url;
+    string serviceLog;
     bool closing;
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -75,9 +77,14 @@ class StudyWindow: Form {
         try{
             var state=await web.ExecuteScriptAsync("typeof busy!=='undefined' && busy");
             if(state=="true" && MessageBox.Show(this,"正在提交或批改。现在退出可能需要重新提交，确定退出吗？","知序刷题",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes){closing=false;return;}
-            await web.ExecuteScriptAsync("if(typeof cache==='function' && route==='practice' && !busy){clearTimeout(autoSave);cache();window.savedForExit=false;saving.then(()=>window.savedForExit=true)}else window.savedForExit=true");
+            await web.ExecuteScriptAsync("if(typeof cache==='function' && route==='practice' && !busy){clearTimeout(autoSave);cache();window.savedForExit=null;saving.then(()=>window.savedForExit=true,()=>window.savedForExit=false)}else window.savedForExit=true");
             for(int i=0;i<30;i++){
-                if(await web.ExecuteScriptAsync("window.savedForExit")=="true")break;
+                var saved=await web.ExecuteScriptAsync("window.savedForExit");
+                if(saved=="true")break;
+                if(saved=="false"){
+                    if(MessageBox.Show(this,"草稿未写入题库。请先确认应急恢复文件已生成，或已手动复制未保存的内容。仍要退出吗？","知序刷题",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes){closing=false;return;}
+                    break;
+                }
                 await Task.Delay(100);
             }
         }catch{}
@@ -89,6 +96,23 @@ class StudyWindow: Form {
             req.Timeout=500;req.ReadWriteTimeout=500;req.AllowAutoRedirect=false;req.Proxy=null;
             using(var r=req.GetResponse())using(var sr=new StreamReader(r.GetResponseStream()))return sr.ReadToEnd()==Id;
         }catch{return false;}
+    }
+    static string LogDesktopError(Exception error){
+        string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        foreach(string baseDir in new[]{local,Environment.GetEnvironmentVariable("TEMP")}){
+            if(String.IsNullOrWhiteSpace(baseDir))continue;
+            try{
+                string path=Path.Combine(baseDir,"Zhixu","log",Id,"desktop.log");
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                if(File.Exists(path)&&new FileInfo(path).Length>1024*1024){
+                    File.Delete(path+".1");
+                    File.Move(path,path+".1");
+                }
+                File.AppendAllText(path,DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+" ERROR desktop startup ["+error.GetType().Name+", 0x"+error.HResult.ToString("X8")+"]"+Environment.NewLine,Encoding.UTF8);
+                return path;
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        return null;
     }
     string Launch(){
         var python=Path.Combine(Root,@"runtime\python\python.exe");
@@ -108,6 +132,7 @@ class StudyWindow: Form {
         server.OutputDataReceived+=delegate(object sender,DataReceivedEventArgs e){
             int port;
             if(e.Data==null)bound.TrySetResult(0);
+            else if(e.Data.StartsWith("ZHIXU_LOG ",StringComparison.Ordinal))serviceLog=e.Data.Substring(10);
             else if(e.Data.StartsWith(prefix,StringComparison.Ordinal) &&
                     int.TryParse(e.Data.Substring(prefix.Length),out port) && port>0 && port<=65535)
                 bound.TrySetResult(port);
@@ -115,7 +140,7 @@ class StudyWindow: Form {
         server.Start();
         server.BeginOutputReadLine();
         if(!bound.Task.Wait(45000))throw new Exception("题库服务启动超时。请关闭知序后重试。");
-        if(bound.Task.Result==0)throw new Exception("题库服务启动失败。请完整解压到可写文件夹，再运行「启动知序.cmd」查看详细提示。");
+        if(bound.Task.Result==0)throw new Exception("题库服务启动失败。"+AdminHint+"\n也可以完整解压到可写文件夹，再运行「启动知序.cmd」查看详细提示。");
         string local="http://127.0.0.1:"+bound.Task.Result+"/";
         for(int i=0;i<30 && !IsDisposed;i++){
             if(Ready(local))return local;
@@ -164,10 +189,16 @@ class StudyWindow: Form {
                 Close();
             }
         }catch(Exception ex){
+            var localLog=LogDesktopError(ex);
+            var supportLog=serviceLog??localLog;
+            var support=supportLog==null?"\n\n日志无法写入，请将报错截图发送给开发者。":"\n\n如仍有问题，请将以下 log 文件发送给开发者：\n"+supportLog;
             if(smoke)File.WriteAllText(logPath,"FAIL "+ex.ToString());
             else if(ex is WebView2RuntimeNotFoundException) {
-                if(MessageBox.Show("缺少 Microsoft Edge WebView2 运行时。打开微软下载页面？","知序刷题",MessageBoxButtons.YesNo)==DialogResult.Yes)Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/");
-            } else MessageBox.Show(ex.Message,"知序刷题",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                if(MessageBox.Show("缺少 Microsoft Edge WebView2 运行时。打开微软下载页面？"+support,"知序刷题",MessageBoxButtons.YesNo)==DialogResult.Yes)Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/");
+            } else {
+                var hint=ex is UnauthorizedAccessException||ex.HResult==unchecked((int)0x80070005)?"\n"+AdminHint:"";
+                MessageBox.Show(ex.Message+hint+support,"知序刷题",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }
             Close();
         }
     }

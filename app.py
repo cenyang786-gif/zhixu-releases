@@ -1,9 +1,10 @@
-import os,random,io,re,base64,uuid,threading,traceback,sys,hashlib,tempfile
+import os,random,io,re,base64,uuid,threading,sys,hashlib,tempfile,logging
 from collections import defaultdict
 from contextlib import ExitStack
 from urllib.parse import urlparse
 from PIL import Image,ImageOps
 from flask import Flask,request,send_file,abort,render_template_string
+from werkzeug.exceptions import HTTPException
 from storage import *
 import engine,grade
 
@@ -22,7 +23,48 @@ def local():
     if request.method=='POST' and request.headers.get('X-Study')!='1':abort(403)
 
 @app.errorhandler(ValueError)
-def invalid(e):return dict(error=str(e)),400
+def invalid(e):
+    diagnostics.record(logging.WARNING, f'request rejected endpoint={request.endpoint}',e)
+    return dict(error=str(e)),400
+
+# Credentials, arbitrary request bodies, and operations with no user input are not backed up.
+RECOVERABLE={
+    'session':('r','n','q','op','value'),
+    'edit-answer':('id','stem','choices','type','answer','analysis','aimage','aimage_data','clear_crop','r','n'),
+    'verify':('id','stem','choices','f','page','num','type','body','chapter','topic','af','ap','answer','analysis','custom','aimage','aimage_data','crop','acrop'),
+    'bank':('act','b','name'), 'subject':('q','f','name'), 'appearance':('theme','nav'),
+}
+
+def recover_request():
+    op=(request.view_args or {}).get('op')
+    if op in RECOVERABLE and request.is_json:
+        data=request.get_json(silent=True)
+        if not isinstance(data,dict):return
+        if op=='session' and not (d:=data.get('value')):return
+        if op=='session' and isinstance(d,list) and not any(d):return
+        if op=='bank' and data.get('act') not in ('new','rename'):return
+        return diagnostics.emergency_save(op,{k:data[k] for k in RECOVERABLE[op] if k in data}) or False
+    if request.endpoint=='upload' and request.form.get('cancel')!='1':
+        # The original documents already exist outside the application.
+        return diagnostics.emergency_save('upload',{k:request.form.getlist(k) for k in ('b','name','subjects')}) or False
+
+@app.errorhandler(Exception)
+def unexpected(e):
+    if isinstance(e,HTTPException):return e
+    diagnostics.record(logging.ERROR, f'request failed endpoint={request.endpoint}',e)
+    denied=diagnostics.permission_error(e)
+    message='数据访问权限不足。'+diagnostics.ADMIN if denied else '软件处理请求时发生错误。'
+    payload=dict(error=message,code='permission-denied' if denied else 'internal-error',log_path=diagnostics.log_path())
+    if denied:
+        try:
+            backup=recover_request()
+        except (HTTPException,OSError,ValueError) as exc:
+            diagnostics.record(logging.ERROR, 'could not read recovery input', exc)
+            backup=False
+        if backup is not None:payload['recovery_path']=backup
+    if request.endpoint=='home':
+        return render_template_string('<meta charset="utf-8"><h1>知序刷题</h1><p>{{ error }}</p><p>{% if log_path %}请将此 log 文件发送给开发者：{{ log_path }}{% else %}日志无法写入，请将报错截图发送给开发者。{% endif %}</p>',**payload),500
+    return payload,500
 @app.after_request
 def protection(r):
     r.headers['X-Frame-Options']='DENY'
@@ -609,6 +651,14 @@ def batch_review(c,ids):
 @app.post('/api/<op>')
 def api(op):
     d=request.get_json()
+    if op=='support-event':
+        kind=d.get('kind')
+        check(kind in ('script-error','request-failed'))
+        diagnostics.record(logging.ERROR, 'frontend '+kind)
+        return dict(log_path=diagnostics.log_path())
+    if op=='emergency-draft':
+        check(type(d.get('r')) is int and type(d.get('n')) is int and 'value' in d)
+        return dict(recovery_path=diagnostics.emergency_save('session',{**{k:d[k] for k in ('r','n','q','value') if k in d},'op':'draft'}) or False)
     if op=='range-preview':
         with db() as c:
             _,_,scope,qs=practice_scope(c,d)
@@ -646,7 +696,8 @@ def api(op):
                 runs=allrows(c,"""select runs.*,count(n) total,case when mode=? then sum(seen) else count(at) end completed
                     from runs join items on r=id group by id order by id desc""",MEMORY_MODE),
                 history=allrows(c,"select r,n,q,at,json_extract(result,'$.score') score from items where at is not null order by at desc,r desc,n"),
-                connection=engine.public(),remote=bool(engine.current),vision=bool(engine.current.get('vision')))
+                connection=engine.public(),remote=bool(engine.current),vision=bool(engine.current.get('vision')),
+                log_path=diagnostics.log_path(),support=diagnostics.background_issue())
         if op=='delete-runs':
             ids=d.get('ids')
             check(isinstance(ids,list) and ids and all(type(i)==int and i>0 for i in ids),'请选择学习记录')
@@ -834,11 +885,15 @@ def api(op):
 def timer():
     while True:
         time.sleep(3)
-        expire_uploads()
-        with db() as c:ids=allrows(c,"select id from runs where done=0 and deadline>0 and deadline<=?",now())
+        try:
+            expire_uploads()
+            with db() as c:ids=allrows(c,"select id from runs where done=0 and deadline>0 and deadline<=?",now())
+        except (OSError,sqlite3.Error) as e:
+            diagnostics.background_failure('timer storage check failed',e)
+            continue
         for r in ids:
             try:session(dict(r=r['id']))
-            except Exception:traceback.print_exc()
+            except Exception as e:diagnostics.background_failure('timer could not close exam',e)
 
 def open_server():
     import socket
@@ -866,6 +921,7 @@ def open_server():
     return http
 
 def run_server(http):
+    diagnostics.record(logging.INFO, 'local study service started')
     if os.getenv('STUDY_WINDOW')=='1':
         threading.Thread(target=http.run,daemon=True).start()
         sys.stdin.readline()

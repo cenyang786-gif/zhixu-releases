@@ -37,7 +37,18 @@ for name in names:
 tree(Path('static'),root/'static')
 for name in ['lucide-LICENSE.txt']:copy(Path('runtime')/name,root/'runtime'/name)
 for name in ['app.py','updates.py','update-channel.json','subjects.py','engine.py','documents.py','extract.py','grade.py','storage.py','office.py','launch.py','启动知序.cmd','requirements.txt','.env.example','使用说明.txt','word_import.py','knowledge.py','知序刷题.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','desktop/WebView2-LICENSE.txt','desktop/Program.cs','desktop/app.ico','bundle.py']:
-    if name=='知序刷题.exe' and '--build-exe' in sys.argv:
+    # Legacy clients only permit known Python filenames in signed patches.
+    # Ship diagnostics in updates.py in BOTH distributions. Keep the module
+    # separate in the source tree for development and standalone tests.
+    if name=='updates.py':
+        source=Path(name).read_text('utf8')
+        assert source.count('\nimport diagnostics\n')==1
+        support=Path('diagnostics.py').read_text('utf8')
+        source=source.replace('\nimport diagnostics\n','\n'+support+'\nimport sys\ndiagnostics=sys.modules[__name__]\n')
+        compile(source,name,'exec')
+        (root/name).write_text(source,encoding='utf8')
+        allowlist.add(root/name)
+    elif name=='知序刷题.exe' and '--build-exe' in sys.argv:
         compiler=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
         subprocess.run([str(compiler),'/nologo','/codepage:65001','/target:winexe','/platform:x64',
                         '/optimize+',r'/win32icon:desktop\app.ico','/reference:Microsoft.Web.WebView2.Core.dll',

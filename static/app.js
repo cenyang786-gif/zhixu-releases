@@ -55,14 +55,54 @@ function say(msg){
  }
  $('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3800)
 }
+const supportDialog=$('#supportDialog')
+let backgroundNotice=false, reportingError=false, supportLogPath
+function showSupport(issue){
+ const recovery=issue.recovery_path
+ supportDialog.innerHTML='<h2 id="supportTitle">'+(issue.code==='permission-denied'?'存储权限不足':'知序刷题遇到错误')+'</h2><p>'+esc(issue.error||'操作未完成。')+'</p>'+
+  (recovery?'<p>未保存的输入已暂存，未写入题库。请及时保留以下恢复文件，勿将它作为日志发送：</p><pre>'+esc(recovery)+'</pre>':
+  recovery===false?'<p>应急保存失败。请不要关闭软件，先手动复制尚未保存的内容。</p>':'')+
+  (issue.log_path||supportLogPath?'<p>请将以下 log 文件发送给开发者：</p><pre>'+esc(issue.log_path||supportLogPath)+'</pre>':'<p>无法获取日志，请将此报错截图发送给开发者。</p>')+
+  '<div class="actions">'+primary('知道了','supportDialog.close()')+'</div>'
+ if(!supportDialog.open)supportDialog.showModal()
+}
+async function reportFrontendError(kind){
+ if(reportingError||supportDialog.open)return
+ reportingError=true
+ try{
+  const r=await fetch('/api/support-event',{method:'POST',headers:{'X-Study':1,'Content-Type':'application/json'},body:JSON.stringify({kind})})
+  const result=r.ok?await r.json():{}
+  showSupport({error:'软件遇到异常，请重试。',log_path:result.log_path})
+ }catch{showSupport({error:'无法连接本机题库服务。'})}
+ finally{reportingError=false}
+}
+async function permissionNotice(issue){
+ // Another action can fail while the current answer is waiting for autosave.
+ if(!('recovery_path' in issue)&&route==='practice'&&current&&!current.result&&!current.run.done&&current.run.mode!==memoryMode&&$('#work')){
+  const value=readValue()
+  if(JSON.stringify(value)!==JSON.stringify(current.value)&&(Array.isArray(value)?value.some(Boolean):value)){
+   try{
+    const r=await fetch('/api/emergency-draft',{method:'POST',headers:{'X-Study':1,'Content-Type':'application/json'},
+     body:JSON.stringify({r:current.run.id,n:current.run.pos,q:current.q.id,value})})
+    issue.recovery_path=r.ok?(await r.json()).recovery_path:false
+   }catch{issue.recovery_path=false}
+  }
+ }
+ showSupport(issue)
+}
 async function api(op,data={}){
  const form=data instanceof FormData
- const r=await fetch(form?(op==='file'?'/upload/file':'/upload'):'/api/'+op,{method:'POST',headers:form?{'X-Study':1}:{'X-Study':1,'Content-Type':'application/json'},body:form?data:JSON.stringify(data)})
+ let r
+ try{r=await fetch(form?(op==='file'?'/upload/file':'/upload'):'/api/'+op,{method:'POST',headers:form?{'X-Study':1}:{'X-Study':1,'Content-Type':'application/json'},body:form?data:JSON.stringify(data)})}
+ catch(e){void reportFrontendError('request-failed');throw Object.assign(e,{apiError:true})}
  const v=await r.json().catch(()=>({error:'服务返回异常 '+r.status}))
- if(!r.ok||v.error&&op!='report')throw Error(v.error||'操作失败')
+ if(v.code==='permission-denied')await permissionNotice(v)
+ else if(r.status>=500)showSupport(v)
+ if(!r.ok||v.error&&op!='report')throw Object.assign(Error(v.error||'操作失败'),{apiError:true})
  return v
 }
-window.addEventListener('unhandledrejection',e=>{say(e.reason.message||'请求失败');console.error(e.reason)})
+window.addEventListener('unhandledrejection',e=>{if(!e.reason?.apiError)void reportFrontendError('script-error');say(e.reason?.message||'请求失败');console.error(e.reason)})
+window.addEventListener('error',()=>void reportFrontendError('script-error'))
 function pop(title,html,wide=false){
  modal.className=wide?'wide':''
  modal.innerHTML='<div class="row between"><h2>'+title+'</h2>'+button('','modal.close()','x','plain')+'</div>'+html
@@ -175,6 +215,8 @@ async function render(quiet=false){
  const data=await api('state')
  if(seq!==renderId)return
  S=data
+ supportLogPath=S.log_path
+ if(S.support&&!backgroundNotice){backgroundNotice=true;void permissionNotice(S.support)}
  if(S.files.some(f=>f.subject===undefined)){
   main.innerHTML=card('新版已就绪','<p>请关闭知序刷题窗口，然后双击桌面快捷方式，即可使用学科分类。</p>')
   return
@@ -580,7 +622,7 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.13'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.3.14'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')

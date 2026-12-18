@@ -92,6 +92,7 @@ label input,label select,label textarea{margin-top:6px}
 .excerpt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 dialog{width:min(510px,94vw);max-height:92dvh;border:0;border-radius:18px;color:inherit;padding:26px 28px;box-shadow:0 25px 80px #10234525}
 dialog::backdrop{background:#101e385c;backdrop-filter:blur(3px)}
+#supportDialog pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .wide{width:min(1100px,96vw)}
 .drop{position:relative;border:1.5px dashed #acc6ff;display:flex;flex-direction:column;align-items:center;gap:10px;padding:20px 10px;margin:14px 0;text-align:center;border-radius:12px;background:#f5f9ff;color:var(--blue)}
 .drop .row{gap:8px;flex-wrap:wrap;justify-content:center}

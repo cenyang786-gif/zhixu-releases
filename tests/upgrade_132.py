@@ -43,12 +43,14 @@ else:
         test()
 """,root/'dist/GitHub','live' if '--live' in sys.argv else 'offline',target)
     run(place/'知序刷题.exe','--smoke')
-    assert (place/'desktop-test.log').read_text('utf-8-sig').startswith('PASS')
+    smoke=(place/'desktop-test.log').read_text('utf-8-sig')
+    assert smoke.startswith('PASS'),smoke[:250]
     run(python,'-s','-B','-c',"""
 import updates,engine,storage as s,sys
 from pathlib import Path
 assert updates.config()['version']==sys.argv[1]
 assert not Path('.zhixu-pending').exists()
+assert s.diagnostics.log_path() and Path(s.diagnostics.log_path()).is_file()
 assert '连续选项组' in engine.load_prompt('extraction/locate',question_types='单选')
 assert Path('data/原件.txt').read_text()=='sample' and Path('.env').read_text()=='SAMPLE=keep'
 with s.db() as c:

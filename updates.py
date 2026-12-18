@@ -1,5 +1,7 @@
 """Signed, local-only staging of application updates. No credentials needed for downloads."""
 import base64, hashlib, io, json, os, re, shutil, tempfile, threading, zipfile
+import logging
+import diagnostics
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
@@ -150,7 +152,9 @@ def request_update(data):
                 folder.rename(ROOT/PENDING)
             return dict(**state(),source=source)
         except ValueError:raise
-        except Exception as exc:raise ValueError('无法获取更新，请检查网络连接和软件目录写入权限。') from exc
+        except Exception as exc:
+            if diagnostics.permission_error(exc):raise
+            raise ValueError('无法获取更新，请检查网络连接和软件目录写入权限。') from exc
 
 def apply_pending():
     """Called under the startup mutex, before importing the application."""
@@ -185,7 +189,9 @@ def apply_pending():
                     else:dest.unlink(missing_ok=True)
                 raise
         notice='已更新至 '+info['version']
-    except Exception:
+    except Exception as exc:
+        diagnostics.record(logging.WARNING,'pending update failed',exc)
+        if diagnostics.permission_error(exc):raise
         notice='更新未完成，请重新检查更新。'
     finally:
         for name in ('manifest','patch'):(pending/name).unlink(missing_ok=True)

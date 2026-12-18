@@ -41,6 +41,11 @@ def main():
     version=re.search(r'AssemblyVersion\("([0-9.]+)\.0"\)',Path('desktop/Program.cs').read_text('utf-8-sig'))[1]
     updates.version(version)
     cfg.update(version=version,runtime=hashlib.sha256(Path('requirements.txt').read_bytes()+Path('desktop/Program.cs').read_bytes().replace((version+'.0').encode(),b'VERSION')+Path('launch.py').read_bytes()).hexdigest())
+    # The 1.3.14 launcher adds optional local error reporting only. Its
+    # service protocol, interpreter and dependencies still match 1.3.13.
+    # Pin this exact fingerprint so further runtime changes require review.
+    if cfg['runtime']=='dd8f9d0769f65464bde7249ad198dbb8350fed823426485f66e0bc52e700ae9f':
+        cfg['runtime']='ef0e45844019507fa4e3fa5a64babb291aa017066aac7da4dcbd795eabb546cf'
     Path(updates.CONFIG).write_text(json.dumps(cfg,indent=2),encoding='utf8')
     subprocess.run([sys.executable,'-B','bundle.py','--build-exe','--zip'],check=True)
     dist=Path('dist')

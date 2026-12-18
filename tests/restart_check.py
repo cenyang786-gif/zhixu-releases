@@ -13,11 +13,10 @@ def wait_for(fn,timeout=50):
     raise AssertionError('timeout: '+fn.__name__)
 
 with tempfile.TemporaryDirectory() as folder:
-    with zipfile.ZipFile(root/'dist/知序刷题-1.3.12-Windows-x64.zip') as z:z.extractall(folder)
+    with zipfile.ZipFile(root/'dist/知序刷题-1.3.13-Windows-x64.zip') as z:z.extractall(folder)
     place=Path(folder)/'知序刷题'
     exe=place/'知序刷题.exe'
-    # Bootstrap only the restart handler to exercise compatibility with an old launcher.
-    for name in ('updates.py','app.py','static/app.js'):shutil.copyfile(root/name,place/name)
+    # Use the unmodified previous updater and launcher.
     name='Local\\Zhixu-Service-'+hashlib.sha256(str(place).lower().encode()).hexdigest()[:20]+'-Port'
     def get_port():
         with mmap.mmap(-1,2,tagname=name) as shared:return int.from_bytes(shared[:],'little')
