@@ -3,8 +3,11 @@ import subprocess,tempfile,zipfile,os,sys,json
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 target=json.loads((root/'update-channel.json').read_text())['version']
-previous=next(('1.3.'+arg[len('--from-13'):] for arg in sys.argv[1:]
-               if arg.startswith('--from-13') and arg[len('--from-13'):].isdigit()),'1.3.2')
+previous=next((arg.split('=',1)[1] for arg in sys.argv[1:] if arg.startswith('--from=')),None)
+if previous is None:
+    previous=next(('1.3.'+arg[len('--from-13'):] for arg in sys.argv[1:]
+                   if arg.startswith('--from-13') and arg[len('--from-13'):].isdigit()),'1.3.2')
+assert len(previous.split('.'))==3 and all(n.isdigit() for n in previous.split('.'))
 assert tuple(map(int,previous.split('.')))<tuple(map(int,target.split('.')))
 with tempfile.TemporaryDirectory() as work:
     with zipfile.ZipFile(root/f'dist/知序刷题-{previous}-Windows-x64.zip') as z:z.extractall(work)

@@ -114,51 +114,6 @@ def stage_file(f,folder):
     except documents.TemplateError as exc:raise ValueError(name+' · '+str(exc)) from exc
     return name,path,digest
 
-@app.post('/upload/organize')
-def organize_upload():
-    # Read from a disposable copy. No bank, file or question records until final confirmation.
-    with upload_slots,tempfile.TemporaryDirectory(dir=ROOT) as folder:
-        f=request.files.get('files')
-        check(f is not None,'请选择资料')
-        name,path,_=copy_upload(f,Path(folder))
-        with db() as c:known=subject_names(c,request.form.get('b',0))
-        rows=documents.template_rows(path)
-        if rows is not None:
-            drafts=[]
-            examples=documents.template_examples()
-            for i,(label,row) in enumerate(rows,1):
-                if not any(s.strip() for s in row.values()):continue
-                if any(all(row.get(k,'').strip()==ex.get(k,'').strip() for k in documents.TEMPLATE_FIELDS) for ex in examples):continue
-                source=documents.template_text(row)
-                drafts.append(dict(row=row,start=1,end=1,key=0,warning='',lines=[[1,i,label+'\n'+source]]))
-            check(drafts,'只读到模板示例，请替换为自己的题目')
-            return dict(drafts=drafts,suggested=subjects.infer(name,known=known)[0])
-        check(engine.current,'请先在「连接 AI」配置云端模型')
-        parts=extract.template_parts(documents.pages(path))
-        sample='\n'.join(line for _,_,line in parts[0]['lines'])
-        return dict(parts=parts,suggested=subjects.infer(name,sample,known)[0])
-
-def checked_rows(d):
-    rows=d.get('rows')
-    check(isinstance(rows,list) and rows,'请先逐题确认需要导入的题目')
-    for row in rows:
-        check(isinstance(row,dict) and all(k in documents.TEMPLATE_FIELDS and isinstance(v,str) for k,v in row.items()),'题目字段有误')
-        check(all(len(v)<=32767 and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f]',v) for v in row.values()),'单个字段超过 Excel 长度限制或含控制字符，请修改')
-    _,report=validate_template([(f'第 {i} 题',row) for i,row in enumerate(rows,1)],0)
-    check(len(report['questions'])==len(rows),'请移除空题和未修改的模板示例')
-    return rows,report['questions']
-
-@app.post('/templates/confirmed')
-def confirmed_template():
-    rows,expected=checked_rows(request.get_json())
-    data=documents.template_file('xlsx',rows)
-    with tempfile.TemporaryDirectory(dir=ROOT) as folder:
-        path=Path(folder)/'confirmed.xlsx'
-        path.write_bytes(data)
-        _,report=read_template(path,0)
-        check(report['questions']==expected,'生成模板与已确认内容不一致，已停止导入')
-    return send_file(io.BytesIO(data),as_attachment=True,download_name='已核对题目.xlsx')
-
 @app.post('/upload/file')
 def upload_file():
     # Keep uncommitted files outside the bank until the whole batch is ready.
@@ -202,11 +157,18 @@ def upload():
 def register_files(payloads):
     labels=request.form.getlist('subjects')
     check(not labels or len(labels)==len(payloads),'学科与文件数量不符，请重新选择')
+    destination=request.form.get('destination','bank')
+    check(destination in ('bank','subjects'),'请选择导入方式')
+    separate=destination=='subjects'
     force=request.form.get('force')=='1'
     # Roll back moved files as well as database rows on a failed batch commit.
     with ExitStack() as rollback,db(True) as c:
         b=int(request.form.get("b") or 0)
-        if b:get(c,'banks',b)
+        if separate:
+            check(not b and not request.form.get('name','').strip(),'按学科导入无需选择题库')
+            b=subject_library(c)
+        elif b:
+            check(not get(c,'banks',b)['subject_library'],'请选择按学科导入')
         existing=allrows(c,"select f.id,f.b,f.name,f.sha256,b.name as bank_name from files f join banks b on b.id=f.b where f.sha256!=''")
         by_hash={}
         for row in existing:
@@ -231,7 +193,8 @@ def register_files(payloads):
         if not fresh and dups:
             parts=[f"「{d['name']}」（已存在于「{d['bank_name']}」）" for d in dups]
             return dict(duplicate=True,duplicates=dups,error='重复提交：'+'、'.join(parts)+'，无需重复导入'),409
-        if not b:b=put(c,'banks',name=request.form.get('name','').strip() or Path(fresh[0][0]).stem,time=now())
+        if separate and not b:b=put(c,'banks',name='我的学科',time=now(),subject_library=1)
+        elif not b:b=put(c,'banks',name=request.form.get('name','').strip() or Path(fresh[0][0]).stem,time=now())
         ids=[]
         known=subject_names(c,b)
         for name,staged,digest,custom_label in fresh:
@@ -244,7 +207,7 @@ def register_files(payloads):
         c.commit()
         rollback.pop_all()
     for i in ids:pool.submit(import_file,i)
-    return dict(b=b,ids=ids,skipped=dups)
+    return dict(b=b,ids=ids,skipped=dups,destination=destination)
 @app.get('/source/<int:f>')
 def source(f):
     with db() as c:r=get(c,'files',f)
@@ -533,6 +496,13 @@ def newrun(c,d):
     if mode in ('收藏题目','不会的题','已掌握','易错题'):
         check(qs,f'当前范围没有{mode}，请调整筛选条件')
     check(qs,'没有符合条件的题目')
+    if d.get('resume_subject') is True:
+        check(b==subject_library(c) and b and mode=='顺序全量' and subject!='*')
+        previous=c.execute('''select id from runs where b=? and subject=? and mode=? and done=0
+                              order by id desc limit 1''',(b,subject,mode)).fetchone()
+        # A later import or a manual subject change can invalidate the old roster.
+        if previous and {q for q, in c.execute('select q from items where r=?',(previous[0],))}=={q['id'] for q in qs}:
+            return dict(r=previous[0])
     deadline=0
     if mode=='随机全量' or (d.get('random') and '全量' not in mode):random.shuffle(qs)
     if mode=='错题优先全量':qs.sort(key=lambda q:(-q['frequent'],-q['wrong'],-q['mistakes']))
@@ -1017,20 +987,10 @@ def api(op):
                 check(not c.execute('select 1 from runs where done=0 and deadline>0 limit 1').fetchone(),'模拟考试还在进行，请交卷后再重启。')
         return updates.request_update(d)
     if op=='subject-preview':
-        with db() as c:known=subject_names(c,d.get('b'))
+        with db() as c:known=subject_names(c,subject_library(c) if d.get('destination')=='subjects' else d.get('b'))
         return dict(labels=[subjects.infer(name,known=known)[0] for name in d['names']])
     if op=='connection':return engine.configure(d)
     if op=='region-text':return extract_region(d)
-    if op=='organize-part':
-        part=d.get('part')
-        check(isinstance(part,dict) and type(part.get('first')) is int and type(part.get('last')) is int
-              and isinstance(part.get('lines'),list) and part['lines']
-              and all(isinstance(line,list) and len(line)==3 and type(line[0]) is int and type(line[1]) is int
-                      and isinstance(line[2],str) for line in part['lines']),'原文分段无效，请重新选择资料')
-        return dict(drafts=extract.organize_part(part,subjects.clean(d.get('subject',''))))
-    if op=='check-template':
-        checked_rows(d)
-        return dict(valid=True)
     if op=='suggest':
         with db() as c:
             q=load(get(c,'questions',d['id'])['data'])
@@ -1042,6 +1002,7 @@ def api(op):
     with db(op not in ['state','page','report','history','detail']) as c:
         if op=='state':
             return dict(banks=allrows(c,'select * from banks order by id desc'),
+                subjectLibrary=subject_library(c),
                 trash=allrows(c,'select id,b,kind,name,title,amount,created from recycle order by id desc'),
                 files=allrows(c,'select id,name,b,state,checked,subject,subject_reason,(select count(*) from pages where f=files.id) as total from files order by id desc'),
                 questions=listing(c),types=TYPES,
@@ -1082,6 +1043,8 @@ def api(op):
         if op=='bank':
             b=d.get('b')
             act=d['act']
+            if act in ('rename','merge','delete'):
+                check(not get(c,'banks',b)['subject_library'],'请按学科管理，不能操作整个学科列表')
             if act in ('new','rename'):
                 name=d['name'].strip()
                 check(name,'请输入题库名称')
@@ -1090,7 +1053,7 @@ def api(op):
             if act=='merge':
                 dest=d['dest']
                 check(dest!=b)
-                get(c,'banks',dest)
+                check(not get(c,'banks',dest)['subject_library'],'请选择普通题库作为合并目标')
                 for table in ['files','questions','runs','recycle']:c.execute('update '+table+' set b=? where b=?',(dest,b))
                 c.execute('delete from banks where id=?',(b,))
                 match(c,dest)

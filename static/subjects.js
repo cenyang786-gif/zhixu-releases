@@ -1,5 +1,40 @@
 // Subjects belong to files within a bank. A question may override its file.
 const subjectNames=()=>[...new Set([...S.files.map(f=>f.subject),...S.questions.map(q=>q.subject)])].filter(Boolean)
+const regularBanks=()=>S.banks.filter(b=>!b.subject_library)
+function subjectCardList(compact=false){
+ const b=S.subjectLibrary
+ if(!b)return ''
+ const groups=new Map()
+ for(const q of pool(b)){
+  if(!groups.has(q.subject))groups.set(q.subject,[])
+  groups.get(q.subject).push(q)
+ }
+ if(!groups.size)return ''
+ const entries=[...groups].sort(([a],[b])=>Number(a==='未分类')-Number(b==='未分类')||a.localeCompare(b,'zh-CN'))
+ const cards=(compact?entries.slice(0,4):entries).map(([name,rows],i)=>{
+  const done=rows.filter(q=>q.attempts).length
+  return '<div class="subjectUnit"><button class="subjectPractice" data-subject="'+esc(name)+'" onclick="practiceSubject(this)">'+
+   badge(courseIcon(name),name==='未分类'?'orange':['blue','green','violet','orange'][i%4])+
+   '<div class="grow"><b>'+esc(name)+'</b>'+tiny(rows.length+' 题 · 已做 '+done+' 题')+'</div>'+icon('play',16)+'</button>'+
+   '<div class="row between">'+tiny('已完成 '+pct(done,rows.length))+
+   '<button class="link" data-subject="'+esc(name)+'" onclick="viewSubject(this)">查看题目'+icon('chevron-right',14)+'</button></div>'+progress(done,rows.length)+'</div>'
+ }).join('')
+ const grid='<div class="subjectGrid">'+cards+'</div>'
+ if(compact)return grid
+ return card('我的学科 · '+groups.size,grid,link('管理学科',"go('bank/"+b+"')",'settings-2'))
+}
+function viewSubject(btn){
+ goFiltered('bank/'+S.subjectLibrary,{subject:btn.dataset.subject})
+}
+async function practiceSubject(btn){
+ if(btn.disabled)return
+ const b=S.subjectLibrary,subject=btn.dataset.subject
+ btn.disabled=true
+ try{
+  const {r}=await api('new',{b,subject,mode:'顺序全量',resume_subject:true})
+  go('practice/'+r)
+ }finally{btn.disabled=false}
+}
 const courseList=()=>'<datalist id="courseList">'+opts(subjectNames())+'</datalist>'
 function courseIcon(s){
  if(/虚拟化|云计算|操作系统/.test(s))return 'server'
@@ -96,7 +131,7 @@ async function previewSubjects(rows,remove){
   el.oninput=()=>{el.dataset.changed='1';rows[i].subject=el.value}
  })
  area.querySelectorAll('.removeUpload').forEach((btn,i)=>btn.onclick=()=>remove(i))
- const r=await api('subject-preview',{b:Number($('#target').value),names:files.map(f=>f.name)})
+ const r=await api('subject-preview',{b:Number($('#target').value),destination:uploadDestination(),names:files.map(f=>f.name)})
  fields.forEach((el,i)=>{
   if(!el.isConnected||el.dataset.changed)return
   el.placeholder=r.labels[i]=='未分类'?'待识别，可填写':'自动 · '+r.labels[i]

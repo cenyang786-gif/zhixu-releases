@@ -87,6 +87,12 @@ def init():
               from prior_attempts a join items i on i.r=a.r and i.q=a.q;
         """)
         c.execute("begin immediate")
+        # Keep the source file, its pages and its report together even when a
+        # template contains several subjects. Subject cards use listing()'s
+        # effective per-question subject, never a user-entered bank name.
+        if 'subject_library' not in {row[1] for row in c.execute('pragma table_info(banks)')}:
+            c.execute('alter table banks add column subject_library integer not null default 0')
+        c.execute('create unique index if not exists one_subject_library on banks(subject_library) where subject_library=1')
         migrate_subjects(c)
         if 'shuffle_options' not in {row[1] for row in c.execute('pragma table_info(runs)')}:
             c.execute('alter table runs add column shuffle_options integer not null default 0')
@@ -119,8 +125,13 @@ def init():
         waiting=allrows(c,"select id from files where state not in ('待核对','已核对','解析失败')")
     for f in waiting:pool.submit(import_file,f['id'])
 
+def subject_library(c):
+    row=c.execute('select id from banks where subject_library=1').fetchone()
+    return row[0] if row else None
+
 def subject_names(c,b):
-    return [x[0] for x in c.execute("select distinct subject from files where b=? and subject!=''",(b,))]
+    return [x[0] for x in c.execute("""select subject from files where b=? and subject!=''
+        union select subject_override from questions where b=? and subject_override!=''""",(b,b))]
 
 def migrate_subjects(c):
     for table,fields in [('files',['subject','subject_reason','sha256']),('questions',['subject_override']),('runs',['subject'])]:

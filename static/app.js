@@ -18,8 +18,43 @@ const pending=f=>!['待核对','已核对','解析失败'].includes(f.state)
 let S,route,bid,toastTimer,poll,ticker,filter={},pageNo=0,renderId=0,activeRunId=0,pendingFilter=null
 function goFiltered(path,f){pendingFilter=f;go(path)}
 let favoriteOrigin=null,favoriteList=null
+const previousViews=[]
+let returningTo=null,leavingPage=false,savedBeforeNavigation=false
 function viewSnapshot(){
- return {path:route+(bid?'/'+bid:''),filter:{...filter},pageNo,scroll:window.scrollY,selected:[...selectedRuns]}
+ return {path:route+(bid?'/'+bid:''),filter:{...filter},pageNo,scroll:window.scrollY,selected:[...selectedRuns],
+  checks:questionSelection?{b:questionSelection.b,ids:[...questionSelection.ids]}:null}
+}
+function viewExists(page){
+ const [path,id]=page.path.split('/')
+ if(path==='bank')return !!bank(id)
+ if(path==='practice')return S.runs.some(r=>r.id==id)
+ if(path==='report')return !!file(id)
+ return nav.some(item=>item[0]===path)||path==='frequent'
+}
+function pageNavigation(){
+ if(route==='home'&&!previousViews.length)return ''
+ const back=route==='favorites'?(favoriteOrigin?'返回上页':'返回首页'):'返回上一页'
+ return '<div class="row pageNavigation" aria-label="页面导航">'+
+  (previousViews.length||route!=='home'?button(back,'navigatePage(false)','arrow-left','pageBack'):'')+
+  (route!=='home'&&back!=='返回首页'?button('回到首页','navigatePage(true)','house','pageHome'):'')+'</div>'
+}
+async function navigatePage(home){
+ if(leavingPage)return
+ if(route==='practice'&&busy)return say('正在保存作答，请稍候')
+ leavingPage=true
+ try{
+  if(route==='practice'){
+   clearTimeout(autoSave)
+   cache()
+   await saving
+   savedBeforeNavigation=true
+  }
+  if(!home){
+   while(previousViews.length&&!viewExists(previousViews.at(-1)))previousViews.pop()
+   returningTo=previousViews.pop()||{path:'home'}
+  }
+  go(home?'home':returningTo.path)
+ }finally{leavingPage=false}
 }
 function favoriteNavigation(dest){
  if(dest==='favorites'){
@@ -41,7 +76,6 @@ function favoriteNavigation(dest){
  }
  return null
 }
-function leaveFavorites(){go(favoriteOrigin?.path||'home')}
 function jumpBankLevel(level){filter={subject:filter.subject||'',level};pageNo=0;listQuestions();$('#questions')?.scrollIntoView({behavior:'smooth',block:'start'})}
 const bank=id=>S.banks.find(x=>x.id==id),file=id=>S.files.find(x=>x.id==id),question=id=>S.questions.find(x=>x.id==id)
 const pool=id=>S.questions.filter(q=>!id||q.b==id)
@@ -125,7 +159,7 @@ function resumeBanner(){
  return '<div class="resumeBar"><div class="row grow"><span class="liveDot"></span><div class="grow"><b>正在'+(r.mode===memoryMode?'背题':r.deadline?'考试':'做题')+' · '+esc(label)+'</b>'+tiny(esc(runTitle(r)||'')+' · 第 '+(r.pos+1)+' / '+r.total+' 题（'+(r.mode===memoryMode?'已看':'已答')+' '+r.completed+' 题）')+'</div></div>'+primary(r.mode===memoryMode?'返回背题':'返回做题',"go('practice/"+r.id+"')",'arrow-left')+'</div>'
 }
 function head(title,actions='',sub=''){
- return resumeBanner()+'<header><div class="row">'+button('','toggleMenu()','menu','mobile plain')+'<div><h1>'+title+'</h1>'+sub+'</div></div><div class="row wrap">'+(updateRoutes.includes(route)?'<span id="updateShortcutSlot">'+updateShortcut()+'</span>':'')+actions+'</div></header>'
+ return pageNavigation()+resumeBanner()+'<header><div class="row">'+button('','toggleMenu()','menu','mobile plain')+'<div><h1>'+title+'</h1>'+sub+'</div></div><div class="row wrap">'+(updateRoutes.includes(route)?'<span id="updateShortcutSlot">'+updateShortcut()+'</span>':'')+actions+'</div></header>'
 }
 function empty(s,ic='inbox',action=''){return '<div class="empty">'+icon(ic,32)+'<span>'+s+'</span>'+action+'</div>'}
 function card(title,content,action=''){return '<section><div class="row between title"><h2>'+title+'</h2>'+action+'</div>'+content+'</section>'}
@@ -190,13 +224,18 @@ function sidebar(){
  alignNav()
 }
 function init(){
+ history.scrollRestoration='manual'
  window.addEventListener('resize',alignNav)
  setTimeout(checkAtStartup,1500)
  setInterval(checkAtStartup,10*60*1000)
  window.addEventListener('online',checkAtStartup)
  window.addEventListener('focus',resumeUpdateCheck)
  document.addEventListener('visibilitychange',resumeUpdateCheck)
- window.addEventListener('hashchange',()=>{if(route=='practice'){clearTimeout(autoSave);cache()}render()})
+ window.addEventListener('hashchange',()=>{
+  if(route==='practice'){clearTimeout(autoSave);if(!savedBeforeNavigation)cache()}
+  savedBeforeNavigation=false
+  render()
+ })
  document.addEventListener('click',e=>{const img=e.target.closest('img.original');if(img&&img.src&&!img.closest('.frame'))openZoom(img.src)})
  window.addEventListener('pagehide',()=>{
     if(route=='practice'&&!busy&&current&&current.run.mode!==memoryMode&&!current.run.done&&!current.result&&$('#work')){
@@ -209,8 +248,20 @@ function init(){
 async function render(quiet=false){
  const seq=++renderId
  clearTimeout(poll);clearInterval(ticker)
- const restore=quiet?null:favoriteNavigation(location.hash.slice(1)||'home')
+ const dest=location.hash.slice(1)||'home'
+ let restore=null
  if(!quiet){
+  const source=route?viewSnapshot():null
+  restore=favoriteNavigation(dest)
+  if(returningTo?.path===dest)restore=returningTo
+  else if(source&&source.path!==dest){
+   if(previousViews.at(-1)?.path===dest&&dest!=='home')previousViews.pop()
+   else if(viewExists(source)){
+    previousViews.push(source)
+    if(previousViews.length>60)previousViews.shift()
+   }
+  }
+  returningTo=null
   questionSelection=null
   selectedRuns.clear()
   for(const id of restore?.selected||[])selectedRuns.add(id)
@@ -220,6 +271,11 @@ async function render(quiet=false){
  const data=await api('state')
  if(seq!==renderId)return
  S=data
+ if(restore?.checks){
+  const {b,ids}=restore.checks
+  const available=new Set(pool(b).map(q=>q.id))
+  if(available.size)questionSelection={b,ids:new Set(ids.filter(id=>available.has(id)))}
+ }
  supportLogPath=S.log_path
  if(S.support&&!backgroundNotice){backgroundNotice=true;void permissionNotice(S.support)}
  if(S.files.some(f=>f.subject===undefined)){
@@ -264,7 +320,7 @@ function home(){
  main.innerHTML=head('学习概览',button(S.remote?'AI · '+esc(S.connection.status):'连接 AI',"go('ai')",'unplug','aiQuick')+button('背题模式',"setup(0,memoryMode)",'book-open')+button('模拟考试',"setup(0,'模拟考试')",'timer')+primary('导入资料','upload()','upload'),'<small class="date">'+icon('calendar-days',15)+dateStr+'</small>')+
  (newUser?'<section id="hero"><div><h2>从一份学习资料开始</h2><p>上传文档或图片，自动识别题目，建立你的专属题库。</p>'+primary('选择文件','upload()','file-up')+tiny('或拖放文件、文件夹到这里')+'</div></section>':'')+
  metrics([['list-checks','累计做题',m.attempts,'今日完成 '+m.today+' 题','blue',"go('history')"],['chart-no-axes-combined','总体正确率',m.rate,'累计答对 '+m.correct+' 题','green',"go('history')"],['book-x','错题本',m.wrong,'待巩固的题目','orange',"go('wrong')"],['circle-check-big','已掌握',m.master,'连对 3 次自动掌握 · 查看题目','violet',"go('master')"]])+
- fileAlerts()+'<div class="grid">'+card('我的题库',bankList(S.banks.slice(0,4)),link('全部题库 →',"go('banks')"))+
+ fileAlerts()+'<div class="grid">'+card('我的题库',subjectCardList(true)+bankList(regularBanks().slice(0,4)),link('全部题库 →',"go('banks')"))+
  card('最近学习',S.runs.length?runList((recent?[recent,...S.runs.filter(r=>r!==recent)]:S.runs).slice(0,3)):empty('开始练习后，进度会保存在这里','history'),link('查看记录',"go('history')"))+'</div>'+
  '<div class="grid">'+card('练习趋势',chart(),tiny('近 7 天 · 做题数'))+card('各题型正确率',types(S.questions))+'</div>'
  const hero=$('#hero')
@@ -277,6 +333,7 @@ function chart(){
 }
 function types(qs,bankId=0){return '<div class="types">'+S.types.map(t=>{const rows=qs.filter(q=>q.type==t),m=stats(rows),act=rows.length?(bankId?"openTypedRun("+bankId+",'"+esc(filter.subject||'')+"','"+esc(t)+"')":"goFiltered('all',{type:'"+esc(t)+"'})"):'';return '<div'+(act?' class="typeRow clickable" role="button" tabindex="0" title="'+(bankId?'点击专项练习此题型':'点击查看此题型')+'" onclick="'+act+'" onkeydown="if(event.key==\'Enter\'||event.key==\' \'){event.preventDefault();this.click()}"':' class="typeRow"')+'>'+'<div class="row between">'+t+tiny(rows.length+' 题 · '+m.rate)+'</div>'+progress(m.correct,m.correct+m.errors)+'</div>'}).join('')+'</div>'}
 function bankList(rows){
+ if(!rows.length&&S.subjectLibrary&&pool(S.subjectLibrary).length)return ''
  return rows.length?rows.map((b,i)=>{const m=stats(pool(b.id));return '<button class="list" onclick="go(\'bank/'+b.id+'\')">'+badge('book-open',['blue','green','violet','orange'][i%4])+'<div class="grow"><b>'+esc(b.name)+'</b>'+bankSubjects(pool(b.id))+tiny('已完成 '+m.done+' / '+m.total+' 题　正确率 '+m.rate)+progress(m.done,m.total)+'</div>'+icon('chevron-right')+'</button>'}).join(''):empty('还没有题库','folder-open',link('新建题库','editBank()','plus'))
 }
 function runList(rows){return rows.map(r=>'<button class="list" onclick="go(\'practice/'+r.id+'\')"><div class="grow"><b>'+esc(runTitle(r))+'</b>'+tiny((r.subject&&r.subject!='*'?esc(r.subject):'全部学科')+' · '+esc(r.mode)+' · '+date(r.started)+' · '+(r.mode===memoryMode?'已看 ':'')+r.completed+'/'+r.total+' 题')+'</div>'+tag(r.done?(r.deadline?'考试报告':r.completed<r.total?'已结束':'已完成'):'继续','blue')+'</button>').join('')||empty('暂无练习记录')}
@@ -298,7 +355,10 @@ async function deleteFile(id){
  else await render(true)
 }
 function banks(){
- main.innerHTML=head('我的题库',trashButton()+button('新建题库','editBank()','plus')+primary('导入资料','upload()','upload'))+card('全部题库 · '+S.banks.length,bankList(S.banks))+card('资料与导入报告',fileList(S.files),batchButton(S.files))
+ const subjects=subjectCardList(),rows=regularBanks()
+ main.innerHTML=head('我的题库',trashButton()+button('新建题库','editBank()','plus')+primary('导入资料','upload()','upload'))+
+  subjects+(!subjects||rows.length?card('全部题库 · '+rows.length,bankList(rows)):'')+
+  card('资料与导入报告',fileList(S.files),batchButton(S.files))
 }
 function bankPage(){
  const b=bank(bid),all=pool(bid)
@@ -319,8 +379,8 @@ function editBank(id){
   field('题型','<select id="deleteType"></select>')+'</div>'+
   '<div class="row between wrap">'+tiny('<span id="deleteCount" role="status"></span>')+
   '<button class="danger" id="previewDeletion">'+icon('trash-2',16)+'预览删除范围</button></div>':''
- pop(b?'管理题库':'新建题库',field('题库名称',inp('bankName',b?.name))+'<div class="actions">'+primary('保存',"saveBank('"+(b?'rename':'new')+"')")+'</div>'+
-  (b?manage+'<hr>'+field('合并到其他题库',names('dest',S.banks.filter(x=>x.id!=id),0,'选择目标题库'))+'<div class="actions">'+button('合并题库',"saveBank('merge')")+button('重置整个题库进度',"resetBankProgress("+id+",'')",'rotate-ccw','danger')+'</div>'+
+ pop(b?.subject_library?'管理学科':b?'管理题库':'新建题库',(b?.subject_library?'':field('题库名称',inp('bankName',b?.name))+'<div class="actions">'+primary('保存',"saveBank('"+(b?'rename':'new')+"')")+'</div>')+
+  (b?.subject_library?manage+'<hr>'+trashButton():b?manage+'<hr>'+field('合并到其他题库',names('dest',regularBanks().filter(x=>x.id!=id),0,'选择目标题库'))+'<div class="actions">'+button('合并题库',"saveBank('merge')")+button('重置整个题库进度',"resetBankProgress("+id+",'')",'rotate-ccw','danger')+'</div>'+
   '<hr><div class="row between wrap">'+trashButton()+'<details class="bankDanger"><summary>危险操作</summary>'+button('删除整个题库',"saveBank('delete')",'trash-2','danger')+'</details></div>':''))
  if(!qs.length)return
  const subject=$('#deleteSubject'),ty=$('#deleteType'),btn=$('#previewDeletion')
@@ -497,10 +557,8 @@ function templatePanel(){
   '<div class="row between wrap"><b>下载题目模板</b>'+
   '<button class="link" type="button" aria-expanded="false" aria-controls="templateSample" onclick="showTemplate(this)">查看 12 种题型示例</button></div>'+
   '<div class="templateLinks">'+formats.map(([ext,title])=>'<a class="btn" download href="/templates/'+ext+'">'+icon('download',15)+title+'</a>').join('')+'</div>'+
-  '<label class="row"><input type="checkbox" id="templateOnly" onchange="changeTemplateMode(this)">只按模板导入，格式不符时停止</label>'+
+  '<label class="row"><input type="checkbox" id="templateOnly">只按模板导入，格式不符时停止</label>'+
   '<small>规范模板直接读取，不调用 AI。未修改的示例会跳过。</small>'+
-  '<div class="organizeChoice"><label class="row"><input type="checkbox" id="organizeTemplate" onchange="changeTemplateMode(this)">'+icon('sparkles',16)+'让 AI 帮我整理成模板</label>'+
-  '<small>先整理全部资料，再从总览核对题目和答案。可导出 Excel 或导入已确认的题目。</small></div>'+
   '<div id="templateSample" hidden><small>Word 每题一张表，Excel 每题一行，TXT 每题一段。</small>'+field('题型示例',sel('sampleType',S.types,S.types[0],'','sampleOfType()'))+
   '<div id="sampleBody"></div><small>保留模板标题和字段名，未改动的示例会跳过。学科可以逐题填写，上传时手动指定学科将覆盖整份文件。画图题先写作图要点，导入后可补充答案图片。</small></div></section>'
 }
@@ -529,8 +587,14 @@ function upload(id=0,initialBatch){
   if(initialBatch)$('#uploads').appendBatch(initialBatch)
   return
  }
- pop('导入学习资料',templatePanel()+field('导入到',names('target',S.banks,id,'新建题库','targetName()'))+
-  '<div id="nameBox">'+field('新题库名称',inp('newName'))+'</div>'+
+ const separate=!!id&&id===S.subjectLibrary
+ pop('导入学习资料','<div class="destination" role="group" aria-label="导入方式">'+
+  '<button id="toBank" aria-pressed="'+!separate+'" onclick="setDestination(false)">'+icon('library')+'导入题库</button>'+
+  '<button id="toSubjects" aria-pressed="'+separate+'" onclick="setDestination(true)">'+icon('layers')+'按学科分别导入</button></div>'+
+  '<div id="subjectHint" '+(separate?'':'hidden')+'>'+tiny('无需创建题库。同名学科自动归到一起，在「我的题库」点学科卡片即可练习。未识别的资料归入「未分类」。')+'</div>'+
+  templatePanel()+
+  '<div id="bankFields" '+(separate?'hidden':'')+'>'+field('导入到',names('target',regularBanks(),id,'新建题库','targetName();refreshSubjects()'))+
+  '<div id="nameBox">'+field('新题库名称',inp('newName'))+'</div></div>'+
   '<div class="drop">'+icon('cloud-upload',32)+'<b>拖放文件或文件夹到这里</b>'+
   '<div class="row">'+button('选择文件',"document.getElementById('uploads').click()",'file-up')+
   button('选择文件夹',"document.getElementById('folderUploads').click()",'folder-open')+'</div>'+
@@ -572,10 +636,21 @@ function upload(id=0,initialBatch){
   append(()=>batch.finish())
  }
  input.appendBatch=append
+ input.refreshSubjects=refresh
  drop(zone,append)
  if(initialBatch)append(initialBatch)
 }
 function targetName(){$('#nameBox').hidden=!!$('#target').value}
+function uploadDestination(){return $('#toSubjects').getAttribute('aria-pressed')==='true'?'subjects':'bank'}
+function refreshSubjects(){$('#uploads')?.refreshSubjects?.()}
+function setDestination(separate){
+ if(separate&&!('subjectLibrary' in S))return say('请重启知序后使用按学科导入。')
+ $('#toSubjects').setAttribute('aria-pressed',String(separate))
+ $('#toBank').setAttribute('aria-pressed',String(!separate))
+ $('#bankFields').hidden=separate
+ $('#subjectHint').hidden=!separate
+ refreshSubjects()
+}
 async function sendFiles(btn){
  const files=[...$('#uploads').files],data=new FormData()
  const templateOnly=$('#templateOnly').checked
@@ -584,9 +659,12 @@ async function sendFiles(btn){
  if(files.length>499)return say('每批最多 499 份资料，请分批导入')
  if(files.reduce((sum,f)=>sum+f.size,0)>=512*1024*1024)return say('本批资料超过 512 MB，请分批导入')
  for(const el of $$('.courseInput'))data.append('subjects',el.dataset.changed?el.value.trim():'')
- data.append('b',$('#target').value)
- data.append('name',$('#newName').value)
- if($('#organizeTemplate').checked)return beginTemplateReview(files,data)
+ const destination=uploadDestination()
+ data.append('destination',destination)
+ if(destination==='bank'){
+  data.append('b',$('#target').value)
+  data.append('name',$('#newName').value)
+ }
  const original=btn.innerHTML,tokens=[]
  let next=0,done=0,failure
  async function worker(){
@@ -616,11 +694,12 @@ async function sendFiles(btn){
     if(data.has('tokens'))await api('',data).catch(()=>{})
     throw failure
    }
-   btn.textContent='正在加入题库…'
+   btn.textContent=destination==='subjects'?'正在按学科归类…':'正在加入题库…'
   }
   const res=await api('',data)
-  go('bank/'+res.b)
+  go(res.destination==='subjects'?'banks':'bank/'+res.b)
   if(res.skipped?.length)say('重复提交，已跳过：'+res.skipped.map(x=>x.name).join('、'))
+  else if(res.destination==='subjects')say('已接收 '+res.ids.length+' 份资料，识别后自动显示学科卡片')
  }catch(e){say(e.message)}
  finally{
   modal.removeEventListener('cancel',prevent)
@@ -653,7 +732,7 @@ function questionPage(){
  const group=collectionFor()
  if(group){
   const unfinished=S.runs.find(r=>r.mode===group.mode&&!r.done&&(!filter.b||r.b==filter.b)&&(!filter.subject||r.subject===filter.subject))
-  const back=route==='frequent'?button('返回错题本',"go('wrong')",'arrow-left'):route==='favorites'?button(favoriteOrigin?'返回上页':'返回首页','leaveFavorites()','arrow-left'):''
+  const back=route==='frequent'?button('返回错题本',"go('wrong')",'arrow-left'):''
   main.innerHTML=head(group.title,back+'<div id="favoriteActions" class="row wrap"></div>',tiny(group.field==='frequent'?'累计答错 2 次自动加入重点复习，按错误次数从多到少排列。连续答对 3 次或标记已掌握后移出，手动标记的「不会」保留。':group.field==='master'?'连续答对 3 次或手动标记后加入。答错或部分正确时移出，不会清除收藏和手动标记的「不会」。':'练习包含筛选后的所有分页。开始后，标记变动在下一轮生效。'))+
    (unfinished?card('上次练习',runList([unfinished])):'')+'<section id="questions"></section>'
   listQuestions()
@@ -753,9 +832,9 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.4.0'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.4.1'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
- card('本地数据','<p>'+S.banks.length+' 个题库 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
+ card('本地数据','<p>'+regularBanks().length+' 个题库 · '+(S.subjectLibrary?unique(pool(S.subjectLibrary),'subject').length:0)+' 门独立学科 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')
 }
 let availableUpdate=null,noticeDismissed=false,updateDownload=null,restarting=false
