@@ -29,14 +29,14 @@ function viewExists(page){
  if(path==='bank')return !!bank(id)
  if(path==='practice')return S.runs.some(r=>r.id==id)
  if(path==='report')return !!file(id)
- return nav.some(item=>item[0]===path)||path==='frequent'
+ return isMainPage(path)||path==='frequent'
 }
+function isMainPage(path){return nav.some(([key])=>key===path)}
 function pageNavigation(){
- if(route==='home'&&!previousViews.length)return ''
- const back=route==='favorites'?(favoriteOrigin?'返回上页':'返回首页'):'返回上一页'
+ if(route==='home')return ''
  return '<div class="row pageNavigation" aria-label="页面导航">'+
-  (previousViews.length||route!=='home'?button(back,'navigatePage(false)','arrow-left','pageBack'):'')+
-  (route!=='home'&&back!=='返回首页'?button('回到首页','navigatePage(true)','house','pageHome'):'')+'</div>'
+  (isMainPage(route)?'':button('返回上一页','navigatePage(false)','arrow-left','pageBack'))+
+  button('回到首页','navigatePage(true)','house','pageHome')+'</div>'
 }
 async function navigatePage(home){
  if(leavingPage)return
@@ -254,8 +254,9 @@ async function render(quiet=false){
   const source=route?viewSnapshot():null
   restore=favoriteNavigation(dest)
   if(returningTo?.path===dest)restore=returningTo
-  else if(source&&source.path!==dest){
-   if(previousViews.at(-1)?.path===dest&&dest!=='home')previousViews.pop()
+  if(isMainPage(dest))previousViews.length=0
+  else if(!returningTo&&source&&source.path!==dest){
+   if(previousViews.at(-1)?.path===dest)previousViews.pop()
    else if(viewExists(source)){
     previousViews.push(source)
     if(previousViews.length>60)previousViews.shift()
