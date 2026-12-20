@@ -100,7 +100,8 @@ async function practice(r){
  if(route=='practice'&&bid==r)draw(data)
 }
 function readValue(){
- if($('#board'))return $('#board').dataset.used?$('#board').toDataURL():null
+ const board=$('#board')
+ if(board)return board.pendingDrawing||(board.dataset.used?board.toDataURL():null)
  if($('#long'))return $('#long').value
  if($('.blank'))return $$('.blank').map(el=>el.value)
  return $$('input[name="pick"]:checked').map(el=>el.value).sort().join('')
@@ -118,7 +119,8 @@ async function move(op,n,{type,focus=true}={}){
  if(op==='end-practice'&&!confirm(memory?'结束本轮背题？已看进度会保留在学习记录中。':'结束本轮练习？未提交的答案会保留为草稿，不计分。可从学习记录中继续。'))return
  clearTimeout(autoSave)
  const r=current.run.id,here=current.run.pos
- const value=memory?undefined:readValue()
+ const missed=op==='reset-item'?current.result?.checks?.findIndex(ok=>!ok):-1
+ const value=memory||op==='reset-item'?undefined:readValue()
  if(op=='finish'&&!confirm('确认交卷？提交后将无法继续修改。'))return
  if(!current.result&&op!='submit'&&op!='end-practice')cache()
  busy=true
@@ -132,7 +134,7 @@ async function move(op,n,{type,focus=true}={}){
   if(route=='practice'&&bid==r){
    draw(data)
    if(n!=null||op==='memory-type'||op==='end-practice'||op==='resume-practice')window.scrollTo(0,0)
-   if(focus&&op==='read'&&n!=null&&!memory)focusAnswer()
+   if(focus&&!memory&&(op==='reset-item'||op==='read'&&n!=null))focusAnswer(missed)
    if(op==='submit')$('.verdict')?.scrollIntoView({block:'nearest'})
   }
  }finally{
@@ -141,17 +143,18 @@ async function move(op,n,{type,focus=true}={}){
   if($('#wait'))$('#wait').textContent=''
  }
 }
-function focusAnswer(){
+function focusAnswer(missed=-1){
  const answers=$('#answers')
  if(!answers||answers.disabled||$('dialog[open]'))return
  const blanks=[...answers.querySelectorAll('.blank')]
- const target=blanks.find(el=>!el.value.trim())||blanks[0]||answers.querySelector('textarea')||
+ const target=blanks.find(el=>!el.value.trim())||blanks[missed]||blanks[0]||answers.querySelector('textarea')||
   answers.querySelector('input[name=pick]:checked')||answers.querySelector('input[name=pick]')
  if(!target)return
  target.focus({preventScroll:true})
  if(target.type==='text'||target.tagName==='TEXTAREA')target.setSelectionRange(target.value.length,target.value.length)
  const box=target.getBoundingClientRect()
- if(box.bottom>innerHeight||box.top<0)target.scrollIntoView({block:'nearest'})
+ const top=$('.actionSlot[data-slot="0"]:not(:empty)')||$('.questionNav')
+ if(box.bottom>innerHeight||box.top<(top?.getBoundingClientRect().bottom||0))target.scrollIntoView({block:'nearest'})
 }
 function questionNav(n,total,lastAction){
  const prev=n?button('上一题',"move('read',"+(n-1)+')','arrow-left'):
@@ -168,7 +171,7 @@ function inputArea(q,v,locked){
  }
  if(ty==3)return Array.from({length:q.blanks},(_,i)=>'<input class="blank" value="'+esc(v?.[i])+'" placeholder="第 '+(i+1)+' 空">').join('')
  if(ty==9)return board(locked)
- return '<textarea spellcheck="false" id="long" class="'+(ty==10?'code':'')+'" rows="'+(ty>=6?12:6)+'" placeholder="'+(ty==10?'在这里输入代码，按 Tab 缩进':'请填写你的答案')+'">'+esc(v)+'</textarea>'
+ return '<textarea spellcheck="false" id="long" class="'+(ty==10?'code':'')+'" rows="'+(ty>=6?12:6)+'" placeholder="'+(ty==10?'在这里输入代码，按 Tab 缩进':'请填写你的答案')+'"></textarea>'
 }
 function optionSwitch(run,q){
  if(run.done||run.deadline||!S.types.slice(0,2).includes(q.type))return ''
@@ -422,6 +425,8 @@ function draw(data){
  (live?primary('交卷',"move('finish')",'send'):'')+'</section></div>'
  applyPracticeLayout()
  if($('#board'))bindBoard(value)
+ // Setting the value after parsing keeps an initial newline in a code answer.
+ if($('#long'))$('#long').value=value??''
  if($('#long')?.classList.contains('code'))$('#long').onkeydown=e=>{if(e.key=='Tab'){e.preventDefault();e.target.setRangeText('    ',e.target.selectionStart,e.target.selectionEnd,'end');changed()}}
  $('#answers').oninput=changed
  if(live){
@@ -564,15 +569,23 @@ let stack=[],canvas,ctx
 function snapshot(){return [ctx.getImageData(0,0,900,540),canvas.dataset.used||'']}
 function restore([img,used]){ctx.putImageData(img,0,0);canvas.dataset.used=used}
 function undo(){if(stack.length){restore(stack.pop());changed()}}
-function erase(){stack.push(snapshot());ctx.fillStyle='white';ctx.fillRect(0,0,900,540);canvas.dataset.used='';changed()}
+function erase(){if(canvas.pendingDrawing)return;stack.push(snapshot());ctx.fillStyle='white';ctx.fillRect(0,0,900,540);canvas.dataset.used='';changed()}
 function bindBoard(v){
  stack=[];canvas=$('#board');ctx=canvas.getContext('2d')
  ctx.fillStyle='white';ctx.fillRect(0,0,900,540);ctx.strokeStyle=ctx.fillStyle='#1d2a40';ctx.lineWidth=3;ctx.lineCap='round';ctx.font='23px sans-serif'
- if(v){const image=new Image(),c=ctx;image.onload=()=>c.drawImage(image,0,0);image.src=v;canvas.dataset.used='1'}
+ if(v){
+  // A fast retry followed by navigation must not save a blank canvas during decoding.
+  const image=new Image(),c=ctx
+  c.canvas.pendingDrawing=v
+  image.onload=()=>{c.drawImage(image,0,0);c.canvas.dataset.used='1';delete c.canvas.pendingDrawing}
+  image.onerror=()=>{if(c.canvas.isConnected)say('画图答案加载失败，请重新打开本题。原图已保留。')}
+  image.src=v
+ }
  if(current.result||current.run.done)return
  let active=false,x,y,tool
  function pos(e){const box=canvas.getBoundingClientRect();return [(e.clientX-box.left)*900/box.width,(e.clientY-box.top)*540/box.height]}
  canvas.onpointerdown=e=>{
+  if(canvas.pendingDrawing)return
   tool=$('#tool').value;[x,y]=pos(e);stack.push(snapshot());if(stack.length>35)stack.shift()
   if(tool=='文字标注'){const s=prompt('输入文字');if(s){ctx.fillStyle='#1d2a40';ctx.fillText(s,x,y);canvas.dataset.used='1';changed()}return}
   active=true;canvas.setPointerCapture(e.pointerId);ctx.beginPath();ctx.moveTo(x,y)

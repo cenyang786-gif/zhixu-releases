@@ -652,16 +652,17 @@ def session(d):
         count=c.execute('select count(*) from items where r=?',(r,)).fetchone()[0]
         check(0<=n<count)
         i=item()
-        if op in ('draft','submit','end-practice') and d.get('q') is not None:
+        if op in ('draft','submit','end-practice','reset-item') and d.get('q') is not None:
             check(i['q']==d['q'],'练习中的题目已变更，请重新打开本轮练习')
-        entering=(op in ('read','memory-type') and n!=run['pos']) or op in ('reset-item','reset-run')
+        entering=(op in ('read','memory-type') and n!=run['pos']) or op=='reset-run'
         rec=get(c,'questions',i['q'])
         q=load(rec['data'])
         expired=exam and now()>=run['deadline']
         if not exam and op=='reset-item':
             if i['result'] and i['at'] is not None:
                 put(c,'prior_attempts',r=r,q=i['q'],draft=i['draft'],result=i['result'],at=i['at'])
-            c.execute("update items set draft='null',shown=0,result=null,at=null where r=? and n=?",(r,n))
+            # Reopen the submitted draft in place, preserving its option mapping.
+            c.execute("update items set shown=0,result=null,at=null where r=? and n=?",(r,n))
             c.execute("update runs set done=0 where id=?",(r,))
             c.commit()
             i=item()
