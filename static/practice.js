@@ -356,8 +356,8 @@ function drawMemory({run,q,nav,ref},scrollTop){
  const src=ref?.source
  const edited=src?.method==='自定义修改',roundAnswer=displayedAnswer(ref)
  const answer=ref?'<div class="memoryAnswer"><div class="row between wrap"><h3>'+icon('book-open',18)+(roundAnswer?'正确答案（按当前顺序）':edited?'标准答案'+tag('已修改','blue'):'原文标准答案')+'</h3>'+
-  '<div class="row wrap">'+link('修改答案','openAnswerEditor()','pencil')+optionLink(q)+
-  '<button id="memoryToggle" class="link" aria-controls="memoryAnswer" aria-expanded="true" onclick="toggleMemoryAnswer()">收起答案</button></div></div>'+
+  '<div class="row wrap">'+layoutTool('edit',link('修改答案','openAnswerEditor()','pencil'))+layoutTool('options',optionLink(q))+
+  layoutTool('reveal','<button id="memoryToggle" class="link" aria-controls="memoryAnswer" aria-expanded="true" onclick="toggleMemoryAnswer()">收起答案</button>')+'</div></div>'+
   '<div id="memoryAnswer">'+(roundAnswer||answerText(ref.answer))+
   (ref.image?'<img class="original" alt="答案图片" src="'+ref.image+'">':'')+
   (ref.analysis?'<h3>'+(edited?'解析 / 补充说明':'原文解析')+'</h3><pre>'+esc(ref.analysis)+'</pre>':'')+
@@ -367,19 +367,20 @@ function drawMemory({run,q,nav,ref},scrollTop){
  const finish=button('结束背题',"move('end-practice')",'check')
  const last=run.done?primary('再背一轮','setup(current.run.b,memoryMode,current.run.subject)','rotate-ccw'):
   next>=0?primary('返回未看题',"move('read',"+next+')','arrow-right'):primary('完成本轮',"move('end-practice')",'check')
- main.innerHTML=head(memoryMode,button('切换学科','setup(current.run.b,memoryMode,current.run.subject)','sliders-horizontal')+
+ main.innerHTML=head(memoryMode,layoutButton()+button('切换学科','setup(current.run.b,memoryMode,current.run.subject)','sliders-horizontal')+
   (!run.done?finish:'')+button('返回题库','leave()','arrow-left'),tiny(esc(runTitle(run))+' · 只记录浏览进度，不计分'))+
   typeSwitchBar(run,false)+'<div class="study"><section id="work" class="memory">'+questionNav(n,total,last)+
-  '<div class="row between wrap"><div class="row wrap">'+
+  '<div class="questionMeta row between wrap"><div class="row wrap">'+
   tag(q.subject,'violet')+tag(q.type,'blue')+choiceOrderHint(run,q)+tiny(esc(q.chapter))+'</div>'+markButtons(q)+'</div>'+
   '<div class="stem">'+esc(stem)+'</div>'+(q.image?'<img class="original" alt="题目截图" src="'+q.image+'">':'')+
   (choices?'<div class="memoryChoices">'+(q.display_options||q.options).map(([key,text])=>'<div class="'+(ref?.letters?.includes(key)?'correctOption':'')+'">'+esc(text)+'</div>').join('')+'</div>':'')+
-  answer+'<div class="row wrap between space">'+link('查看原题','viewStem()','file-search')+
-  '<div id="masteryStatus">'+masteryStatus(q)+'</div></div>'+
+  '<div class="actionSlot" data-slot="2"></div>'+answer+'<div class="row wrap between space">'+layoutTool('source',link('查看原题','viewStem()','file-search'))+
+  '<div id="masteryStatus">'+masteryStatus(q)+'</div></div><div class="actionSlot" data-slot="3"></div>'+
   '</section><section class="navigator"><div class="row between"><h2>背题进度</h2>'+tag(run.done?'已结束':seen===total?'已看完':'进行中','blue')+
   '</div><p id="count">已看 '+seen+' / '+total+' · 剩余 '+(total-seen)+'</p>'+progress(seen,total)+optionSwitch(run,q)+
   '<div class="numbers">'+nav.map(i=>'<button class="'+(i.seen?'filled ':'')+(i.n===n?'here':'')+'" onclick="move(\'read\','+i.n+')">'+(i.n+1)+'</button>').join('')+
   '</div>'+tiny('蓝底已看 · ← / → 切题 · V 显隐答案')+'</section></div>'
+ applyPracticeLayout()
  paint()
  followNumber(scrollTop)
 }
@@ -400,18 +401,18 @@ function draw(data){
  const group=collectionFor(run),ended=run.done&&done<total
  const last=done<total?primary('返回未答题',"move('read',"+nav.findIndex(i=>live?!i.filled:!i.answered)+')','arrow-right'):
   !live?primary('再练一轮',group?'practiceCollection(false,current.run)':'setup('+run.b+',current.run.mode,current.run.subject)','rotate-ccw'):''
- main.innerHTML=head(group?group.title+'练习':esc(runTitle(run)),(!live&&!group?button('切换模式',"setup("+run.b+",'"+esc(run.mode)+"','"+esc(run.subject||'')+"')",'sliders-horizontal'):'')+(!exam&&!run.done?button('结束做题',"move('end-practice')",'check'):'')+button(group?'返回'+group.title:'返回题库','leave()','arrow-left'),tiny((group?esc(bank(file(q.file).b)?.name):esc(run.mode))+' · '+(ended?'本轮已结束':run.done?'本轮已完成':done+' / '+total+' 题')))+
+ main.innerHTML=head(group?group.title+'练习':esc(runTitle(run)),layoutButton()+(!live&&!group?button('切换模式',"setup("+run.b+",'"+esc(run.mode)+"','"+esc(run.subject||'')+"')",'sliders-horizontal'):'')+(!exam&&!run.done?button('结束做题',"move('end-practice')",'check'):'')+button(group?'返回'+group.title:'返回题库','leave()','arrow-left'),tiny((group?esc(bank(file(q.file).b)?.name):esc(run.mode))+' · '+(ended?'本轮已结束':run.done?'本轮已完成':done+' / '+total+' 题')))+
  (run.done?(exam?examReport(nav):practiceReport(nav)):'')+typeSwitchBar(run,live)+
  '<div class="study"><section id="work">'+questionNav(n,total,last)+
- '<div class="row between wrap"><div class="row wrap">'+tag(q.subject,'violet')+tag(q.type,'blue')+choiceOrderHint(run,q)+(q.generated?tag('知识点出题','green'):'')+tiny(esc([q.chapter,q.topic&&'来源知识点：'+q.topic].filter(Boolean).join(' · ')))+'</div>'+
+ '<div class="questionMeta row between wrap"><div class="row wrap">'+tag(q.subject,'violet')+tag(q.type,'blue')+choiceOrderHint(run,q)+(q.generated?tag('知识点出题','green'):'')+tiny(esc([q.chapter,q.topic&&'来源知识点：'+q.topic].filter(Boolean).join(' · ')))+'</div>'+
  (live?button(marked?'取消标记':'待检查',"move('mark')",'flag',marked?'selected':''):markButtons(q))+'</div>'+
  '<div class="stem">'+esc(q.options.length&&S.types.indexOf(q.type)<2?q.stem:q.body)+'</div>'+
  (!live?'<div id="masteryStatus">'+masteryStatus(q)+'</div>':'')+
  (q.image?'<img class="original" src="'+q.image+'">':'')+
  '<fieldset '+(result||run.done?'disabled':'')+' id="answers">'+inputArea(q,value,!!result||!!run.done)+'</fieldset>'+
- '<div class="row between wrap space">'+(live?tiny('考试中 · 作答自动保存'):'<div class="row wrap">'+link('查看原文','viewStem()','file-search')+link('修改答案','openAnswerEditor()','pencil')+optionLink(q)+reviewStatus(q)+'</div>')+
- '<div class="row wrap">'+(!exam&&!run.done&&!result?(!ref?button('查看答案',"move('reveal')",'eye'):button('隐藏答案',"move('hide')",'eye-off')):'')+(!exam&&!run.done&&!result?primary('提交答案',"move('submit')",'check'):!exam&&result?button('重做本题',"move('reset-item')",'rotate-ccw'):'')+'</div></div>'+
- '<span id="wait"></span>'+(ref?feedback(ref,result):'')+
+ '<div class="row between wrap space answerActions">'+(live?tiny('考试中 · 作答自动保存'):'<div class="row wrap">'+layoutTool('source',link('查看原文','viewStem()','file-search'))+layoutTool('edit',link('修改答案','openAnswerEditor()','pencil'))+layoutTool('options',optionLink(q))+layoutTool('review',reviewStatus(q))+'</div>')+
+ '<div class="row wrap">'+layoutTool('reveal',!exam&&!run.done&&!result?(!ref?button('查看答案',"move('reveal')",'eye'):button('隐藏答案',"move('hide')",'eye-off')):'')+layoutTool('submit',!exam&&!run.done&&!result?primary('提交答案',"move('submit')",'check'):!exam&&result?button('重做本题',"move('reset-item')",'rotate-ccw'):'')+'</div></div>'+
+ '<div class="actionSlot" data-slot="2"></div><span id="wait"></span>'+(ref?feedback(ref,result):'')+'<div class="actionSlot" data-slot="3"></div>'+
  (!live?tiny(esc(file(q.file).name)+' · 第 '+q.page+' 页 · 原题号 '+esc(q.num||'未编号')):'')+
  (run.done?tiny('快捷键：← / → / ↑ / ↓ 切题'):tiny('快捷键：'+(S.types.indexOf(q.type)==2?'1/T 正确 · 2/F 错误 · ':S.types.indexOf(q.type)<2&&q.options.length?'A–D / 1–4 选答案 · ':S.types.indexOf(q.type)==3?'Enter 下一空/提交 · ':'Ctrl+Enter 提交 · ')+(S.types.indexOf(q.type)<3?'Enter 提交/下一题 · ':'')+'← / → / ↑ / ↓ 切题'+(!exam?' · V 查看/隐藏答案':'')))+
  '</section><section class="navigator"><div class="row between"><h2>答题卡</h2>'+(live?'<b id="clock"></b>':tag(ended?'本轮结束':run.done?'本轮完成':'进行中','blue'))+'</div><p id="count">已答 '+done+' / '+total+' · 剩余 '+(total-done)+'</p>'+progress(done,total)+optionSwitch(run,q)+
@@ -419,6 +420,7 @@ function draw(data){
  '<div class="numbers">'+nav.map(i=>'<button class="'+((live?i.filled:i.answered)?'filled ':'')+(i.seen?'seen ':'')+(i.marked?'marked ':'')+(n==i.n?'here':'')+'" onclick="move(\'read\','+i.n+')">'+(i.n+1)+'</button>').join('')+'</div>'+tiny('蓝底已答 · 圆点已看 · 方向键可上下左右跳题'+(exam?' · 橙色待检查':''))+
  (!exam&&done>0?'<div class="space">'+button('重置本轮进度','resetCurrentRun()','rotate-ccw','danger')+'</div>':'')+
  (live?primary('交卷',"move('finish')",'send'):'')+'</section></div>'
+ applyPracticeLayout()
  if($('#board'))bindBoard(value)
  if($('#long')?.classList.contains('code'))$('#long').onkeydown=e=>{if(e.key=='Tab'){e.preventDefault();e.target.setRangeText('    ',e.target.selectionStart,e.target.selectionEnd,'end');changed()}}
  $('#answers').oninput=changed
@@ -604,7 +606,7 @@ window.addEventListener('keydown',e=>{
   return
  }
  if(e.ctrlKey)return
- if(el?.matches('[data-mark],.questionNav button,.typePill,.copyAnswer')&&(e.key==='Enter'||e.key===' '))return
+ if(el?.matches('[data-mark],.questionNav button,.actionSlot button,.layoutButton,.typePill,.copyAnswer')&&(e.key==='Enter'||e.key===' '))return
  if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))e.preventDefault()
  // Arrow navigation must be able to pass through text questions without
  // turning the next arrow into a caret movement.

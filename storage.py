@@ -62,6 +62,7 @@ def init():
         c.executescript("""
         pragma journal_mode=WAL;
         create table if not exists appearance(id integer primary key check(id=1),theme text not null,nav text not null);
+        create table if not exists practice_layout(id integer primary key check(id=1),layout text not null);
         create table if not exists banks(id integer primary key autoincrement,name text,time int);
         create table if not exists recycle(id integer primary key autoincrement,b int not null,kind text not null,
             title text not null,name text not null,created int not null,amount int not null,data text not null);

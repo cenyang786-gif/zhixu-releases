@@ -207,6 +207,50 @@ pre{background:#f6f8fc;padding:14px;border-radius:9px}
 .questionNav button:disabled{cursor:default;pointer-events:none}
 .questionNav span{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums;text-align:center}
 .questionNav b{color:var(--blue);font-size:17px}
+.layoutTool{display:contents}
+.actionSlot:empty,.customTools .questionNav,.customTools .markActions:empty,.customTools .answerActions:not(:has(small)){display:none}
+.actionSlot{display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:flex-end;margin:16px 0;min-width:0}
+.actionSlot[data-slot="0"]{position:sticky;top:var(--rail-height,0px);z-index:2;background:var(--surface);justify-content:space-between;margin:-10px 0 16px;padding:10px 0 14px;border-bottom:1px solid var(--line)}
+.actionSlot[data-slot="0"]:has(>:nth-child(6)){position:static}
+.actionSlot[data-slot="0"]:has(>:only-child){justify-content:center}
+.actionSlot[data-slot="1"]{margin:0;max-width:100%}
+.actionSlot[data-slot="3"]{border-top:1px solid var(--line);padding-top:16px}
+.actionSlot [aria-live]{font-size:13px;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
+.actionSlot [aria-live] b{color:var(--blue);font-size:17px}
+.actionSlot button{white-space:nowrap}
+.actionSlot button:disabled,.layoutDialog button:disabled{cursor:default}
+.actionSlot .singleMark{display:block;container-type:normal;width:auto}
+.actionSlot .singleMark button{padding-inline:12px}
+.layoutDialog{width:min(760px,95vw);background:var(--surface)}
+#layoutEditor p{color:var(--muted);font-size:13px;line-height:1.7;margin:8px 0 16px}
+.layoutPresets,.layoutChips,.layoutFooter,#layoutMove{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.layoutPresets button,#layoutMove button{font-size:13px;padding:8px 12px}
+#layoutRows{margin:16px 0 12px;display:grid;gap:8px}
+.layoutRow{display:grid;grid-template-columns:86px minmax(0,1fr);align-items:center;gap:8px;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+.layoutRow strong{font-size:13px;font-weight:600}
+.layoutChips{min-height:36px}
+.layoutChips button{font-size:13px;padding:7px 10px 7px 6px;gap:4px;cursor:grab;user-select:none}
+.layoutChips svg{color:var(--muted);pointer-events:none}
+.layoutChips span{display:block;text-align:center;font-size:12px;border:1px dashed var(--muted);color:var(--muted);border-radius:8px;padding:7px;width:100%}
+.layoutRow.dropHere,#layoutEditor [aria-pressed=true]{background:var(--chosen,#eaf2ff);border-color:var(--blue);color:var(--blue)}
+.layoutChips .insertHere{box-shadow:-3px 0 var(--blue)}
+.layoutChips .dragging{opacity:.45}
+#layoutMove{padding:8px 0}
+#layoutMove b{color:var(--blue);font-size:13px;min-width:90px}
+#layoutMove select{width:auto;flex:1;padding:8px 12px;font-size:13px;margin:0}
+.layoutFooter{justify-content:flex-end;padding-top:16px;border-top:1px solid var(--line);margin-top:10px}
+.layoutFooter .resetTools{margin-right:auto}
+@media(max-width:620px){
+ .layoutRow{grid-template-columns:minmax(0,1fr);padding:9px}
+ .layoutChips{gap:6px}
+ .layoutChips button,.layoutPresets button,#layoutMove button,.layoutFooter button{font-size:12px;padding:7px;gap:3px}
+ #layoutMove{position:sticky;bottom:-15px;padding:10px 0;background:var(--surface)}
+ #layoutMove b{width:100%}
+ #layoutMove select{padding:7px;min-width:115px}
+ .actionSlot{gap:7px}
+ .actionSlot button,.actionSlot .singleMark button{font-size:13px;gap:5px;padding:9px 8px}
+ .actionSlot[data-slot="0"]:has(>:nth-child(4)){position:static}
+}
 #answers :is(input,textarea),#work .verdict{scroll-margin-top:76px}
 .option:has(:focus-visible){outline:2px solid var(--blue);outline-offset:2px}
 @media(max-width:520px){

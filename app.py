@@ -1032,6 +1032,19 @@ def delete_questions(c,d):
     compact_runs(c,[r['id'] for r in affected])
     return dict(deleted=count,trashId=trash_id)
 
+LAYOUT_KEYS={'prev','number','next','fav','master','focus','source','edit','options','review','reveal','submit'}
+
+def save_practice_layout(c,layout):
+    if layout is None:
+        c.execute('delete from practice_layout where id=1')
+    else:
+        check(isinstance(layout,list) and len(layout)==4 and all(isinstance(row,list) for row in layout))
+        keys=[key for row in layout for key in row]
+        check(len(keys)==len(LAYOUT_KEYS) and all(isinstance(k,str) for k in keys)
+              and set(keys)==LAYOUT_KEYS,'布局中的按钮缺失或重复，请恢复默认后重试')
+        c.execute('insert or replace into practice_layout(id,layout) values(1,?)',(dump(layout),))
+    return dict(layout=layout)
+
 @app.post('/api/<op>')
 def api(op):
     d=request.get_json()
@@ -1074,8 +1087,13 @@ def api(op):
         with locks[('repair',d['f'])]:
             return repair_questions(d['f'])
     with db(op not in ['state','page','report','history','detail']) as c:
+        if op=='practice-layout':
+            check('layout' in d)
+            return save_practice_layout(c,d['layout'])
         if op=='state':
+            layout=c.execute('select layout from practice_layout where id=1').fetchone()
             return dict(banks=allrows(c,'select * from banks order by id desc'),
+                practiceLayout=load(layout[0]) if layout else None,
                 subjectLibrary=subject_library(c),
                 trash=allrows(c,'select id,b,kind,name,title,amount,created from recycle order by id desc'),
                 files=allrows(c,'select id,name,b,state,checked,subject,subject_reason,(select count(*) from pages where f=files.id) as total from files order by id desc'),
