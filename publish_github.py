@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后按提示重启，未显示重启按钮的旧版请退出再打开。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n- 导入时可选择「按学科分别导入」，无需创建题库。同名学科自动归到一起，点「我的题库」中的学科卡片可直接练习。\n- 首页隐藏返回按钮，一级页面仅显示「回到首页」，子页面保留「返回上一页」。返回列表时保留筛选条件和页码。\n- 移除「让 AI 帮我整理成模板」。普通资料的 AI 识别和 12 种题型的模板下载、校验、导入仍可使用。'
+    notes+='\n\n- 练习、模拟考试和背题的翻题按钮移至题卡上方，滚动长题时保持可见。\n- 点下一题后自动定位作答区，填空题优先定位到第一个未填的空，简答题可接着草稿输入。\n- 背题时可直接切换题型，保留本轮已看记录和各题型的浏览位置。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes

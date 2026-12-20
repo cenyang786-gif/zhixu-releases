@@ -96,6 +96,8 @@ def init():
         migrate_subjects(c)
         if 'shuffle_options' not in {row[1] for row in c.execute('pragma table_info(runs)')}:
             c.execute('alter table runs add column shuffle_options integer not null default 0')
+        if 'memory_view' not in {row[1] for row in c.execute('pragma table_info(runs)')}:
+            c.execute('alter table runs add column memory_view text')
         if 'option_order' not in {row[1] for row in c.execute('pragma table_info(items)')}:
             c.execute('alter table items add column option_order text')
         # Only repair deterministic footer suffixes. Leave manual answers untouched.

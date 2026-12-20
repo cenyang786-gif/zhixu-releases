@@ -488,9 +488,13 @@ def practice_scope(c,d):
 
 def newrun(c,d):
     mode=d['mode']
-    b,subject,scope,qs=practice_scope(c,d)
-    if mode==MEMORY_MODE:
-        check(qs,'当前范围没有已确认的原文答案，请调整筛选或核对导入报告。')
+    # Keep one ordered snapshot across types. Chapter, topic and subject still
+    # constrain the entire session, including after switching back to all types.
+    memory=mode==MEMORY_MODE
+    b,subject,scope,qs=practice_scope(c,dict(d,type='') if memory else d)
+    selected=(d.get('type') or '') if memory else ''
+    if memory:
+        check(any(not selected or q['type']==selected for q in qs),'当前范围没有已确认的原文答案，请调整筛选或核对导入报告。')
     if mode=='智能复习' and scope and not qs:
         raise ValueError(f'当前范围共 {len(scope)} 题，没有到期或标记不会的题。可切换到「按条件练习」。')
     if mode in ('收藏题目','不会的题','已掌握','易错题'):
@@ -516,7 +520,9 @@ def newrun(c,d):
         check(0<count<=len(qs) and 0<minutes<=1440,f'范围内共 {len(qs)} 题，请核对题量和时长')
         qs=qs[:count]
         deadline=now()+minutes*60
-    r=put(c,'runs',b=b,mode=mode,started=now(),deadline=deadline,subject=subject,
+    pos=next(i for i,q in enumerate(qs) if q['type']==selected) if selected else 0
+    r=put(c,'runs',b=b,mode=mode,started=now(),deadline=deadline,subject=subject,pos=pos,
+          memory_view=dump(dict(type=selected,positions={})) if memory else None,
           shuffle_options=int(d.get('shuffle_options') is True))
     c.executemany('insert into items(r,n,q) values (?,?,?)',((r,n,q['id']) for n,q in enumerate(qs)))
     return dict(r=r)
@@ -568,6 +574,66 @@ def shuffled_choices(c,run,item,q,data,entering):
     for dest,src in zip(movable,order):positions[dest]=src
     data['display_options']=[[opts[src][0],opts[dest][0]+'. '+texts[src]] for dest,src in enumerate(positions)]
 
+def memory_roster(c,run):
+    return allrows(c,"""select n,q,seen,json_extract(data,'$.type') type
+        from items join questions on questions.id=items.q where r=? order by n""",run['id'])
+
+def memory_window(c,run,d):
+    # Durable positions use question IDs so deletion and undo can renumber items.
+    # Only the visible question numbers cross the session API.
+    rows=memory_roster(c,run)
+    check(rows,'本轮已没有可背的题目')
+    view=load(run['memory_view']) if run['memory_view'] else dict(type='',positions={})
+    previous_type=view['type']
+    counts=defaultdict(int)
+    for row in rows:counts[row['type']]+=1
+    current=rows[run['pos']]
+    switching=d.get('op')=='memory-type'
+    if switching:
+        selected=d.get('type')
+        # Older single-type sessions stored only their original questions.
+        # Extend those only when explicitly switching, keeping every old index.
+        if not run['memory_view'] and not run['done'] and len(counts)==1:
+            view['type']=current['type']
+            available=practice_scope(c,dict(b=run['b'],subject=run['subject'],mode=MEMORY_MODE))[3]
+            extra=[q for q in available if q['type']!=current['type']]
+            c.executemany('insert into items(r,n,q) values (?,?,?)',
+                          ((run['id'],i,q['id']) for i,q in enumerate(extra,len(rows))))
+            for i,q in enumerate(extra,len(rows)):
+                rows.append(dict(n=i,q=q['id'],type=q['type'],seen=0))
+                counts[q['type']]+=1
+        check(isinstance(selected,str) and (not selected or selected in counts),'当前范围没有可背的该题型')
+        view['positions'][view['type']]=current['q']
+        view['type']=selected
+    elif view['type'] and view['type'] not in counts:
+        view['type']=''
+    if switching or view['type']!=previous_type:
+        c.execute('update runs set memory_view=? where id=?',(dump(view),run['id']))
+    selected=view['type']
+    visible=[row for row in rows if not selected or row['type']==selected]
+    if not switching and 'n' in d:
+        index=int(d['n'])
+        check(0<=index<len(visible))
+    else:
+        target=view['positions'].get(selected) if switching else current['q']
+        index=next((i for i,row in enumerate(visible) if row['q']==target),None)
+        if index is None:
+            index=next((i for i,row in enumerate(visible) if not row['seen']),0)
+    return visible,index,selected,dict(counts)
+
+def run_history(c):
+    runs=allrows(c,"""select runs.*,count(n) total,case when mode=? then sum(seen) else count(at) end completed
+        from runs join items on r=id group by id order by id desc""",MEMORY_MODE)
+    for run in runs:
+        view=run.pop('memory_view',None)
+        selected=load(view)['type'] if view else ''
+        if not selected:continue
+        rows=[row for row in memory_roster(c,run) if row['type']==selected]
+        if rows:
+            pos=next((i for i,row in enumerate(rows) if row['n']==run['pos']),0)
+            run.update(memory_type=selected,pos=pos,total=len(rows),completed=sum(row['seen'] for row in rows))
+    return runs
+
 def session(d):
     r=int(d['r'])
     with locks[r],db() as c:
@@ -575,15 +641,20 @@ def session(d):
         exam=bool(run['deadline'])
         memory=run['mode']==MEMORY_MODE
         op=d.get('op','read')
-        if memory:check(op in ('read','end-practice','shuffle-options'),'背题模式仅记录浏览进度')
-        n=int(d.get('n',run['pos']))
+        if memory:
+            check(op in ('read','end-practice','shuffle-options','memory-type'),'背题模式仅记录浏览进度')
+            visible,index,selected,counts=memory_window(c,run,d)
+            n=visible[index]['n']
+        else:
+            check(op!='memory-type','仅背题模式可切换背题范围')
+            n=int(d.get('n',run['pos']))
         def item():return allrows(c,'select * from items where r=? and n=?',r,n)[0]
         count=c.execute('select count(*) from items where r=?',(r,)).fetchone()[0]
         check(0<=n<count)
         i=item()
         if op in ('draft','submit','end-practice') and d.get('q') is not None:
             check(i['q']==d['q'],'练习中的题目已变更，请重新打开本轮练习')
-        entering=(op=='read' and n!=run['pos']) or op in ('reset-item','reset-run')
+        entering=(op in ('read','memory-type') and n!=run['pos']) or op in ('reset-item','reset-run')
         rec=get(c,'questions',i['q'])
         q=load(rec['data'])
         expired=exam and now()>=run['deadline']
@@ -701,6 +772,9 @@ def session(d):
                 qq=load(row['data'])
                 nav[row['n']].update(score=load(row['result'])['score'],type=qq['type'],topic=qq['topic'] or qq['chapter'] or qq['type'])
         if memory:
+            nav=[dict(nav[row['n']],n=j) for j,row in enumerate(visible)]
+            run.update(pos=index,memory_type=selected,memory_counts=counts,
+                       legacy_memory=not run['memory_view'] and not run['done'] and len(counts)==1)
             # An answer may have been edited or unconfirmed since this list was saved.
             ref=disclosed(c,q) if has_memory_answer(q) else None
         else:
@@ -1006,8 +1080,7 @@ def api(op):
                 trash=allrows(c,'select id,b,kind,name,title,amount,created from recycle order by id desc'),
                 files=allrows(c,'select id,name,b,state,checked,subject,subject_reason,(select count(*) from pages where f=files.id) as total from files order by id desc'),
                 questions=listing(c),types=TYPES,
-                runs=allrows(c,"""select runs.*,count(n) total,case when mode=? then sum(seen) else count(at) end completed
-                    from runs join items on r=id group by id order by id desc""",MEMORY_MODE),
+                runs=run_history(c),
                 history=allrows(c,"select r,n,q,at,score,prior from attempt_history order by at desc,r desc,n,prior=0 desc,prior desc"),
                 connection=engine.public(),remote=bool(engine.current),vision=bool(engine.current.get('vision')),
                 log_path=diagnostics.log_path(),support=diagnostics.background_issue())

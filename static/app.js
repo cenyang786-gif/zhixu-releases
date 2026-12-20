@@ -337,7 +337,7 @@ function bankList(rows){
  if(!rows.length&&S.subjectLibrary&&pool(S.subjectLibrary).length)return ''
  return rows.length?rows.map((b,i)=>{const m=stats(pool(b.id));return '<button class="list" onclick="go(\'bank/'+b.id+'\')">'+badge('book-open',['blue','green','violet','orange'][i%4])+'<div class="grow"><b>'+esc(b.name)+'</b>'+bankSubjects(pool(b.id))+tiny('已完成 '+m.done+' / '+m.total+' 题　正确率 '+m.rate)+progress(m.done,m.total)+'</div>'+icon('chevron-right')+'</button>'}).join(''):empty('还没有题库','folder-open',link('新建题库','editBank()','plus'))
 }
-function runList(rows){return rows.map(r=>'<button class="list" onclick="go(\'practice/'+r.id+'\')"><div class="grow"><b>'+esc(runTitle(r))+'</b>'+tiny((r.subject&&r.subject!='*'?esc(r.subject):'全部学科')+' · '+esc(r.mode)+' · '+date(r.started)+' · '+(r.mode===memoryMode?'已看 ':'')+r.completed+'/'+r.total+' 题')+'</div>'+tag(r.done?(r.deadline?'考试报告':r.completed<r.total?'已结束':'已完成'):'继续','blue')+'</button>').join('')||empty('暂无练习记录')}
+function runList(rows){return rows.map(r=>'<button class="list" onclick="go(\'practice/'+r.id+'\')"><div class="grow"><b>'+esc(runTitle(r))+'</b>'+tiny((r.subject&&r.subject!='*'?esc(r.subject):'全部学科')+' · '+esc(r.mode+(r.memory_type?' · '+r.memory_type:''))+' · '+date(r.started)+' · '+(r.mode===memoryMode?'已看 ':'')+r.completed+'/'+r.total+' 题')+'</div>'+tag(r.done?(r.deadline?'考试报告':r.completed<r.total?'已结束':'已完成'):'继续','blue')+'</button>').join('')||empty('暂无练习记录')}
 function fileAlerts(){
  const count=S.files.filter(f=>!f.checked).length
  return count?'<div class="notice row between"><span>'+count+' 份资料正在解析或等待核对</span>'+link('查看导入报告',"go('banks')",'arrow-right')+'</div>':''
@@ -833,7 +833,7 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.4.1'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.4.2'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+regularBanks().length+' 个题库 · '+(S.subjectLibrary?unique(pool(S.subjectLibrary),'subject').length:0)+' 门独立学科 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')

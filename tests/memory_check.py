@@ -73,6 +73,17 @@ with tempfile.TemporaryDirectory() as folder:
             except ValueError:pass
             else:raise AssertionError(op)
         page.screenshot(path=str(root/'tests/memory.png'))
+        expect(page.locator('.typePill')).to_have_text(['全部题型 2',app.TYPES[0]+' 1','简答题 1'])
+        click('简答题 1')
+        expect(page.locator('#memoryAnswer pre').first).to_have_text('概要设计与详细设计')
+        expect(page.locator('.numbers button')).to_have_count(1)
+        expect(page.locator('#count')).to_contain_text('已看 1 / 1')
+        page.reload()
+        expect(page.locator('.typePill.selected')).to_have_text('简答题 1')
+        click('全部题型 2')
+        expect(page.locator('#memoryAnswer pre').first).to_have_text('A')
+        expect(page.locator('#count')).to_contain_text('已看 2 / 2')
+        assert page.evaluate('current.run.id')==run
         click('收藏')
         expect(page.locator('[data-mark=fav]')).to_have_attribute('aria-pressed','true')
         click('收起答案')
@@ -168,4 +179,28 @@ with tempfile.TemporaryDirectory() as folder:
         app.edit_answer(c,dict(id=first,r=again,n=0,answer='A',analysis='勘误'))
     assert app.session(dict(r=regular))['result']['score']==0
     assert app.session(dict(r=again,n=0))['ref']['letters']=='A'
+    with app.db(True) as c:
+        second=add(f,'简答题','第二道简答题','第二条答案')
+        add(f,'判断题','不属于本章','正确',chapter='第二章')
+        add(f,'填空题','不同知识点','另一个',topic='拓展')
+        typed=app.newrun(c,dict(opts,chapter='第一章',topic='基础',type='简答题',shuffle_options=True))['r']
+    assert app.session(dict(r=typed))['run']['memory_counts']=={app.TYPES[0]:1,'简答题':2}
+    assert app.session(dict(r=typed,n=1))['q']['id']==second
+    def switch(ty):return app.session(dict(r=typed,op='memory-type',type=ty))
+    assert switch(app.TYPES[0])['q']['id']==first
+    assert len(switch('')['nav'])==3
+    assert switch('简答题')['q']['id']==second
+    with app.db() as c:
+        record=next(r for r in app.run_history(c) if r['id']==typed)
+        assert record['pos']==1 and record['completed']==record['total']==2
+    try:switch('判断题')
+    except ValueError:pass
+    else:raise AssertionError('chapter filter')
+    assert app.session(dict(r=typed))['q']['id']==second
+    with app.db(True) as c:
+        legacy=app.put(c,'runs',b=b,mode=app.MEMORY_MODE,subject='软件工程',started=1,deadline=0)
+        app.put(c,'items',r=legacy,n=0,q=first,seen=1)
+    assert app.session(dict(r=legacy))['run']['legacy_memory']
+    assert len(app.session(dict(r=legacy,op='memory-type',type='简答题'))['nav'])==2
+    assert app.session(dict(r=legacy,op='memory-type',type=app.TYPES[0]))['q']['id']==first
     print('PASS source answers, subject isolation, edits, original links, reload, progress, grading, exam isolation, mobile')

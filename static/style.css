@@ -201,6 +201,20 @@ pre{background:#f6f8fc;padding:14px;border-radius:9px}
 .stem{font-size:18px;margin:28px 0 22px;font-weight:500}
 .study{grid-template-columns:minmax(0,1fr) 290px;align-items:start}
 .study section{padding:25px}
+.questionNav{position:sticky;top:var(--rail-height,0px);z-index:2;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;background:var(--surface);padding:10px 0 14px;margin:-10px 0 16px;border-bottom:1px solid var(--line)}
+.questionNav button{justify-self:start;font-weight:600;white-space:nowrap}
+.questionNav button:last-child{justify-self:end}
+.questionNav button:disabled{cursor:default;pointer-events:none}
+.questionNav span{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums;text-align:center}
+.questionNav b{color:var(--blue);font-size:17px}
+#answers :is(input,textarea),#work .verdict{scroll-margin-top:76px}
+.option:has(:focus-visible){outline:2px solid var(--blue);outline-offset:2px}
+@media(max-width:520px){
+ .questionNav button{gap:4px;padding:9px 8px;font-size:13px}
+ .questionNav{gap:4px}
+ .questionNav span{font-size:12px}
+ .questionNav b{font-size:15px}
+}
 .navigator{position:sticky;top:20px}
 .optionSwitch{margin:12px 0 4px;gap:8px;cursor:pointer;color:inherit}
 .optionSwitch:has(:checked){color:var(--blue);font-weight:600}
