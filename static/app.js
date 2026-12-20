@@ -833,7 +833,7 @@ function historyPage(){
  syncRunChecks()
 }
 function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.4.2'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.4.3'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+regularBanks().length+' 个题库 · '+(S.subjectLibrary?unique(pool(S.subjectLibrary),'subject').length:0)+' 门独立学科 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')

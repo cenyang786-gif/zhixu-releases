@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后按提示重启，未显示重启按钮的旧版请退出再打开。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n- 练习、模拟考试和背题的翻题按钮移至题卡上方，滚动长题时保持可见。\n- 点下一题后自动定位作答区，填空题优先定位到第一个未填的空，简答题可接着草稿输入。\n- 背题时可直接切换题型，保留本轮已看记录和各题型的浏览位置。'
+    notes+='\n\n- 点击文字答案右上角的复制图标，即可复制答案，保留换行和缩进。复制成功会出现对勾。\n- 练习、交卷回顾和背题均支持。开启打乱选项时复制当前显示的答案字母。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes

@@ -178,12 +178,38 @@ function choiceOrderHint(run,q){
  if(!run.shuffle_options||!S.types.slice(0,2).includes(q.type))return ''
  return tag(q.display_options?'返回时重排选项':'本题保留原序',q.display_options?'blue':'')
 }
+function answerText(text,cls=''){
+ if(!text)return ''
+ return '<div class="answerText"><pre class="'+cls+'"><span>'+esc(text)+'</span></pre>'+
+  '<button type="button" class="copyAnswer" aria-label="复制答案" title="复制答案" onclick="copyAnswerText(this)">'+icon('copy',17)+icon('check',17)+'</button></div>'
+}
+async function copyAnswerText(btn){
+ const pre=btn.previousElementSibling
+ try{
+  await navigator.clipboard.writeText(pre.textContent)
+ }catch{
+  // Some embedded browsers disable the asynchronous clipboard API.
+  if(!btn.isConnected)return
+  const selection=window.getSelection()
+  selection.selectAllChildren(pre)
+  let copied=false
+  try{copied=document.execCommand('copy')}catch{}
+  if(!copied)return say('已选中答案，请按 Ctrl+C 复制')
+  selection.removeAllRanges()
+ }
+ if(!btn.isConnected)return
+ btn.classList.add('copied')
+ btn.title='已复制'
+ say('答案已复制')
+ clearTimeout(btn.copyTimer)
+ btn.copyTimer=setTimeout(()=>{btn.classList.remove('copied');btn.title='复制答案'},1600)
+}
 function displayedAnswer(ref){
  const q=current.q
  if(!q.display_options||!ref?.letters||ref.status!=='已确认')return ''
  const keys=q.display_options.flatMap(([original],i)=>ref.letters.includes(original)?[q.options[i][0]]:[])
  if(keys.length!==ref.letters.length)return ''
- return '<pre class="roundAnswer">'+esc(keys.join('、'))+'</pre>'+tiny('原题答案为 '+esc(ref.answer)+'。解析和修改答案使用原题字母。')
+ return answerText(keys.join('、'),'roundAnswer')+tiny('原题答案为 '+esc(ref.answer)+'。解析和修改答案使用原题字母。')
 }
 function feedback(ref,result){
  let points=''
@@ -195,7 +221,7 @@ function feedback(ref,result){
  const headRow=title=>closeBtn?'<div class="row between"><h3>'+title+'</h3>'+closeBtn+'</div>':'<h3>'+title+'</h3>'
  const roundAnswer=displayedAnswer(ref)
  const answerBlock=roundAnswer?headRow('正确答案（按当前顺序）')+roundAnswer+(ref.image?'<img class="original" src="'+ref.image+'">':''):(ref.answer||ref.image)?
-  headRow(src?(ref.generated?'标准答案（知识点出题）':src.method=='自定义修改'?'自定义标准答案':'原文标准答案'):esc(ref.status))+(ref.answer?'<pre>'+esc(ref.answer)+'</pre>':'')+(ref.image?'<img class="original" title="点击放大查看" src="'+ref.image+'">':''):
+  headRow(src?(ref.generated?'标准答案（知识点出题）':src.method=='自定义修改'?'自定义标准答案':'原文标准答案'):esc(ref.status))+answerText(ref.answer)+(ref.image?'<img class="original" title="点击放大查看" src="'+ref.image+'">':''):
   headRow(link(esc(ref.status),'edit('+current.q.id+')','file-search'))+(ref.suggestions||[]).map(a=>'<pre>候选答案 · '+esc(a)+'</pre>').join('')+'<p>'+(ref.status=='答案待确认'?'已提取 '+(ref.candidates_count||1)+' 条候选答案，尚未在导入报告中确认。':'暂未匹配到本题答案，可对照原件补录答案或上传答案图片。')+' '+link('修改答案','openAnswerEditor()','pencil')+' '+link('导入报告',"go('report/"+current.q.file+"')",'file-search')+'</p>'
  const kpBlock=(ref.generated||current.q.generated||kp)?
   '<div class="kpSource"><h3>题目来源知识点</h3>'+(current.q.topic?'<p class="kpTitle">知识点：'+esc(current.q.topic)+'</p>':'')+(kp?'<pre>'+esc(kp)+'</pre>':'')+'</div>':''
@@ -332,7 +358,7 @@ function drawMemory({run,q,nav,ref},scrollTop){
  const answer=ref?'<div class="memoryAnswer"><div class="row between wrap"><h3>'+icon('book-open',18)+(roundAnswer?'正确答案（按当前顺序）':edited?'标准答案'+tag('已修改','blue'):'原文标准答案')+'</h3>'+
   '<div class="row wrap">'+link('修改答案','openAnswerEditor()','pencil')+optionLink(q)+
   '<button id="memoryToggle" class="link" aria-controls="memoryAnswer" aria-expanded="true" onclick="toggleMemoryAnswer()">收起答案</button></div></div>'+
-  '<div id="memoryAnswer">'+(roundAnswer||(ref.answer?'<pre>'+esc(ref.answer)+'</pre>':''))+
+  '<div id="memoryAnswer">'+(roundAnswer||answerText(ref.answer))+
   (ref.image?'<img class="original" alt="答案图片" src="'+ref.image+'">':'')+
   (ref.analysis?'<h3>'+(edited?'解析 / 补充说明':'原文解析')+'</h3><pre>'+esc(ref.analysis)+'</pre>':'')+
   link(esc(file(src.file)?.name)+' · 第 '+src.page+' 页','viewAnswerSource()','file-search')+'</div></div>':
@@ -578,7 +604,7 @@ window.addEventListener('keydown',e=>{
   return
  }
  if(e.ctrlKey)return
- if(el?.matches('[data-mark],.questionNav button,.typePill')&&(e.key==='Enter'||e.key===' '))return
+ if(el?.matches('[data-mark],.questionNav button,.typePill,.copyAnswer')&&(e.key==='Enter'||e.key===' '))return
  if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))e.preventDefault()
  // Arrow navigation must be able to pass through text questions without
  // turning the next arrow into a caret movement.

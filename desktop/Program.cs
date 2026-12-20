@@ -13,7 +13,7 @@ using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyTitle("知序刷题")]
 [assembly: System.Reflection.AssemblyProduct("知序刷题")]
-[assembly: System.Reflection.AssemblyVersion("1.4.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.3.0")]
 
 class StudyWindow: Form {
     static readonly string Root=Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\');

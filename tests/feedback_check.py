@@ -34,6 +34,7 @@ with tempfile.TemporaryDirectory() as folder:
             errors=[]
             page.on('pageerror',lambda e:errors.append(str(e)))
             page.route('**/api/update',lambda r:r.fulfill(json=dict(repo='',pending=False,version='1.3.11')))
+            page.add_init_script("Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>window.copied=t}})")
             page.goto('http://127.0.0.1:'+str(server.effective_port)+'/#practice/'+str(run))
             def click(name):page.get_by_role('button',name=name,exact=True).first.click()
             page.wait_for_selector('.questionNav')
@@ -50,8 +51,12 @@ with tempfile.TemporaryDirectory() as folder:
                 box.screenshot(path=str(root/'tests'/('feedback-'+state+'.png')))
             click('查看答案')
             expect(page.locator('.feedback pre').first).to_have_text('A')
+            click('复制答案')
+            expect(page.locator('.copyAnswer .lucide-check')).to_be_visible()
+            assert page.evaluate('window.copied')=='A'
             expect(page.locator('.verdict')).to_have_count(0)
             click('隐藏答案')
+            expect(page.locator('.copyAnswer')).to_have_count(0)
             page.locator('input[value="A"]').check()
             click('提交答案')
             check('good','回答正确','check')
@@ -77,6 +82,13 @@ with tempfile.TemporaryDirectory() as folder:
             page.keyboard.insert_text('测试')
             click('提交答案')
             check('partial','部分正确','minus')
+            page.evaluate("""()=>{
+                navigator.clipboard.writeText=async()=>{throw new Error('denied')}
+                document.execCommand=command=>{window.fallback=String(getSelection());return command==='copy'}
+            }""")
+            click('复制答案')
+            expect(page.locator('.copyAnswer .lucide-check')).to_be_visible()
+            assert page.evaluate('window.fallback')=='概要设计；详细设计'
             expect(page.locator('.feedback .tag')).to_have_text(['第 1 空 ✓','第 2 空 ×'])
             click('下一题')
             expect(page.locator('#long')).to_be_focused()

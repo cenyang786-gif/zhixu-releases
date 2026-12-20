@@ -51,6 +51,7 @@ with tempfile.TemporaryDirectory() as folder:
         errors=[]
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.route('**/api/update',lambda r:r.fulfill(json=dict(repo='',pending=False,version='1.3.9')))
+        page.add_init_script("Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>window.copied=t}})")
         page.goto('http://127.0.0.1:'+str(server.effective_port))
         def click(label):page.get_by_role('button',name=label,exact=True).first.click()
         click('背题模式')
@@ -88,6 +89,7 @@ with tempfile.TemporaryDirectory() as folder:
         expect(page.locator('[data-mark=fav]')).to_have_attribute('aria-pressed','true')
         click('收起答案')
         expect(page.locator('#memoryAnswer')).to_be_hidden()
+        expect(page.locator('.copyAnswer')).to_be_hidden()
         click('修改答案')
         expect(page.locator('#customAns')).to_have_value('A')
         page.fill('#customAns','B')
@@ -131,9 +133,13 @@ with tempfile.TemporaryDirectory() as folder:
         page.screenshot(path=str(root/'tests/memory-mobile.png'),full_page=True)
         click('修改答案')
         expect(page.locator('#customAns')).to_have_value('概要设计与详细设计')
-        page.fill('#customAns','概要设计（总体设计）与详细设计')
+        multiline='概要设计（总体设计）与详细设计\n  1. <API> & 约束\n  2. 实现'
+        page.fill('#customAns',multiline)
         click('保存答案')
-        expect(page.locator('#memoryAnswer pre').first).to_have_text('概要设计（总体设计）与详细设计')
+        expect(page.locator('#memoryAnswer pre').first).to_have_text(multiline)
+        click('复制答案')
+        expect(page.locator('.copyAnswer .lucide-check')).to_be_visible()
+        assert page.evaluate('window.copied')==multiline
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         click('参考答案.txt · 第 1 页')
         expect(page.locator('dialog mark')).to_have_text('概要设计与详细设计')
@@ -149,6 +155,7 @@ with tempfile.TemporaryDirectory() as folder:
         expect(page.locator('#customImgPreview img')).to_be_visible()
         click('保存答案')
         expect(page.locator('#memoryAnswer img')).to_be_visible()
+        expect(page.locator('.copyAnswer')).to_have_count(0)
         page.reload()
         expect(page.locator('#memoryAnswer img')).to_be_visible()
         click('修改答案')
@@ -172,7 +179,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert len(app.practice_scope(c,opts)[3])==2
         again=app.newrun(c,opts)['r']
     assert app.session(dict(r=again))['ref']['answer']=='B'
-    assert app.session(dict(r=again,n=1))['ref']['answer']=='概要设计（总体设计）与详细设计'
+    assert app.session(dict(r=again,n=1))['ref']['answer']==multiline
     assert not app.session(dict(r=exam))['ref']
     assert app.session(dict(r=regular,op='submit',value='B'))['result']['score']==100
     with app.db(True) as c:

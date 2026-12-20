@@ -251,6 +251,13 @@ fieldset{padding:0;border:0;margin:0;min-width:0}
 .memoryAnswer{background:color-mix(in srgb,var(--blue) 6%,var(--surface));padding:16px 20px;border-radius:12px;border-left:3px solid var(--blue)}
 .memoryAnswer h3{display:flex;align-items:center;gap:8px;color:var(--blue);margin:0;font-size:15px}
 .memoryAnswer pre{font-size:16px;padding:0;margin:10px 0 14px;background:transparent}
+.answerText{position:relative}
+.answerText pre{padding:12px 50px 12px 14px;min-height:50px;user-select:text}
+.memoryAnswer .answerText pre{background:var(--surface)}
+.copyAnswer{position:absolute;right:7px;top:7px;width:36px;height:36px;padding:0;color:var(--muted);background:transparent;border-color:transparent}
+.copyAnswer:hover,.copyAnswer:focus-visible{color:var(--blue);background:var(--soft);border-color:var(--line)}
+.copyAnswer.copied{color:var(--green)}
+.copyAnswer:not(.copied)>:last-child,.copyAnswer.copied>:first-child{display:none}
 .memoryAnswer .link{max-width:100%;text-align:left;white-space:normal}
 .memoryAnswer .link svg{flex:none}
 .memory #masteryStatus small{display:none}
