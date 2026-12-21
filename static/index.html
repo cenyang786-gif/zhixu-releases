@@ -20,14 +20,17 @@
  <form id="aiComposer">
   <textarea id="aiInput" rows="3" maxlength="4000" aria-label="输入问题" autofocus></textarea>
   <div class="row between">
-   <div id="aiModel" role="status" hidden>
+   <button id="aiModel" type="button" aria-haspopup="dialog" hidden>
     <i data-lucide="box" width="16" height="16" aria-hidden="true"></i>
-    <bdi></bdi>
-   </div>
+    <bdi></bdi><i data-lucide="chevron-down" width="13" height="13"></i>
+   </button>
+   <button type="button" id="aiEffort" aria-haspopup="dialog"></button>
+   <button type="button" id="aiFeatures" aria-haspopup="dialog" aria-label="可用功能" title="可用功能与联网搜索"><i data-lucide="sliders-horizontal" width="17" height="17"></i></button>
    <button class="primary" type="submit" title="Enter 发送 · Shift + Enter 换行" aria-keyshortcuts="Enter" disabled><i data-lucide="send" width="16" height="16"></i>发送</button>
   </div>
  </form>
+ <dialog id="aiPicker" aria-labelledby="aiPickerTitle"></dialog>
  <small id="aiNotice"></small>
 </dialog>
-<script src="/static/assistant.js"></script>
+<script src="/static/assistant.js"></script><script src="/static/assistant-controls.js"></script>
 <script src="/static/subjects.js"></script><script src="/static/recycle.js"></script><script src="/static/practice-layout.js"></script><script src="/static/shortcuts.js"></script><script src="/static/verdict.js"></script><script>init()</script></body></html>

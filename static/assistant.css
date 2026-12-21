@@ -59,3 +59,35 @@ body:has(#aiDrawer[open]){overflow:hidden}
 }
 @media(prefers-reduced-motion:no-preference){#aiDrawer[open]{animation:aiEnter .2s ease-out}}
 @keyframes aiEnter{from{transform:translateX(100%)}to{transform:none}}
+#aiComposer.chooseOnly :is(#aiInput,[type=submit]){display:none}
+#aiComposer.chooseOnly .row{margin:0}
+#aiComposer .row{gap:5px}
+#aiComposer button{padding:7px 9px;white-space:nowrap}
+#aiComposer #aiModel{flex:0 1 auto;min-width:0;max-width:100%;border:0;gap:4px}
+#aiComposer #aiEffort,#aiComposer #aiFeatures{background:none;border:0;color:var(--sub,var(--muted));font-size:13px;padding:7px}
+#aiComposer #aiFeatures[aria-pressed=true],#aiComposer :is(#aiEffort,#aiFeatures):hover{color:var(--blue);background:var(--chosen,#edf4ff)}
+#aiComposer [type=submit]{margin-left:auto}
+#aiPicker{padding:12px 18px 18px;width:min(365px,calc(100vw - 32px));max-height:80dvh;margin:auto;overflow:auto;border-radius:17px;color:var(--ink);background:var(--surface)}
+#aiPicker::backdrop{background:#0b172d44;backdrop-filter:none}
+#aiPicker h3{font-size:16px;margin:0}
+#aiPicker .aiOptions{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+#aiPicker .aiOptions small{line-height:1.6;font-size:12px;margin-block:5px}
+#aiPicker input{font-size:14px}
+.aiModels{max-height:min(315px,40dvh);overflow:auto}
+#aiPicker .aiOption{width:100%;padding:9px 10px;text-align:left;justify-content:space-between;overflow-wrap:anywhere;font-size:14px;white-space:normal;border:0;background:transparent}
+#aiPicker .aiOption:hover{background:var(--soft)}
+#aiPicker .aiOption[aria-pressed=true]{background:var(--chosen,#edf4ff);color:var(--blue)}
+#aiPicker .aiOption[aria-pressed=true]::after{content:"✓";font-weight:bold}
+.aiAbility{display:flex;align-items:center;justify-content:space-between;padding:5px 9px;border-bottom:1px solid var(--line);font-size:14px}
+.aiSources{display:grid;gap:3px;font-size:13px;color:var(--muted);margin-top:12px}
+.aiSources a{color:var(--blue);overflow-wrap:anywhere}
+@media(max-width:405px),(max-height:560px){
+ #aiComposer button[type=submit]{font-size:0;gap:0;width:38px;padding:0}
+ #aiComposer .row{gap:2px}
+ #aiComposer #aiModel{padding:6px}
+ #aiComposer #aiEffort{padding-inline:4px}
+}
+@media(max-height:560px){
+ #aiComposer .row{flex:1 1 74%}
+ #aiComposer.chooseOnly .row{flex:1}
+}

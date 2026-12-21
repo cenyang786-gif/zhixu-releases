@@ -670,10 +670,10 @@ def question_chat(d,message,turns):
         question,pics=tutor_question(c,item,q,options,mapping)
     if message:
         question['首次解答']=explanation
-        return engine.tutor(question,message,turns,pics)
+        return engine.tutor(question,message,turns,pics,d.get('options'))
 
     # Keep the connection and write transaction out of the network request.
-    result=engine.tutor(question,'',[],pics)
+    result=engine.tutor(question,'',[],pics,d.get('options'))
     original={v:k for k,v in mapping.items()}
     saved=dict(answer=tutor_labels(result['answer'],original))
     if result.get('mistake') and item['result']:
@@ -702,7 +702,7 @@ def ai_chat(d):
             return question_chat(d,message,turns)
     check(message,'请输入问题')
     check(engine.current,'请先在「连接 AI」配置模型')
-    return engine.tutor(None,message,turns)
+    return engine.tutor(None,message,turns,options=d.get('options'))
 
 def memory_roster(c,run):
     return allrows(c,"""select n,q,seen,json_extract(data,'$.type') type
@@ -1266,6 +1266,7 @@ def api(op):
         with db() as c:known=subject_names(c,subject_library(c) if d.get('destination')=='subjects' else d.get('b'))
         return dict(labels=[subjects.infer(name,known=known)[0] for name in d['names']])
     if op=='connection':return engine.configure(d)
+    if op=='assistant-options':return engine.assistant_options(d)
     if op=='ai-chat':return ai_chat(d)
     if op=='region-text':return extract_region(d)
     if op=='suggest':

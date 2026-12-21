@@ -39,7 +39,7 @@ function openAssistant(item=null){
  if(chat.explanation)appendChat('assistant',chat.explanation,true)
  for(const turn of chat.turns){
   appendChat('user',turn.question)
-  appendChat('assistant',turn.answer)
+  appendChat('assistant',turn.answer,false,turn.sources)
  }
  if(chat.pending&&chat.message)appendChat('user',chat.message)
  updateComposer()
@@ -49,7 +49,7 @@ function openAssistant(item=null){
   sendChat('')
  }
 }
-function appendChat(role,text,solution=false){
+function appendChat(role,text,solution=false,sources=[]){
  const entry=document.createElement('div')
  entry.className='aiMessage '+role+(solution?' solution':'')
  entry.setAttribute('aria-label',role==='user'?'你':'AI 助手')
@@ -62,6 +62,21 @@ function appendChat(role,text,solution=false){
    }else entry.append(line+'\n')
   }
  }else entry.textContent=text
+ if(sources.length){
+  const links=document.createElement('div')
+  links.className='aiSources'
+  links.append('搜索来源')
+  for(const [i,source] of sources.entries()){
+   const a=document.createElement('a')
+   a.href=source.url
+   if(a.protocol!=='https:')continue
+   a.rel='noopener noreferrer'
+   a.target='_blank'
+   a.textContent=(i+1)+'. '+source.title+' · '+a.hostname
+   links.append(a)
+  }
+  entry.append(links)
+ }
  aiFeed.append(entry)
  aiFeed.scrollTop=solution?0:role==='user'?aiFeed.scrollHeight:entry.offsetTop-aiFeed.offsetTop-16
 }
@@ -70,17 +85,12 @@ function updateComposer(){
  aiTools.hidden=!chat.explanation&&!chat.stale
  $('#aiSource').textContent=chat.stale?'原解析已过期':chat.cached?'本地解析':'已保存到本地'
  aiRefresh.disabled=!!chat.pending||!S.remote
- aiForm.hidden=!S.remote||!!chat.stale||(!!chat.scope.q&&!chat.explanation)
- // The next request uses the saved connection, even when reading a cached explanation.
- const model=S.remote&&S.connection.configured?S.connection.model:''
- const badge=$('#aiModel')
- badge.hidden=!model
- badge.querySelector('bdi').textContent=model
- badge.title=model?'当前模型 · '+model:''
- $('#aiNotice').textContent=chat.scope.q?'切题后清除追问 · AI 回答仅供参考':'AI 回答仅供参考'
- aiForm.querySelector('button').disabled=chat.pending||!aiInput.value.trim()
+ aiForm.hidden=!S.remote
+ aiForm.classList.toggle('chooseOnly',!!chat.stale||!!chat.scope.q&&!chat.explanation)
+ renderAssistantControls(chat)
+ aiForm.querySelector('[type=submit]').disabled=chat.pending||!aiInput.value.trim()
  aiStatus.replaceChildren()
- if(chat.pending)aiStatus.textContent=chat.message?'正在回答…':chat.refresh?'正在重新解析…':'正在读取或生成解析…'
+ if(chat.pending)aiStatus.textContent=chat.message?(chat.web?'正在联网搜索并回答…':'正在回答…'):chat.refresh?'正在重新解析…':'正在读取或生成解析…'
  else if(!S.remote){
   aiStatus.innerHTML=(chat.stale?'题目已修改，原解析已过期。':'')+'请先连接模型，再'+(chat.explanation?'追问或重新解析。':'使用 AI 助手。')+button('去连接 AI',"aiDrawer.close();go('ai')",'unplug')
   paint()
@@ -99,6 +109,8 @@ async function sendChat(message,refresh=false){
  const chat=activeChat
  if(!chat||chat.pending||(!S.remote&&(message||refresh))||(!message&&!chat.scope.q)||
     (message&&chat.scope.q&&!chat.explanation))return
+ chat.web=!!message&&!!chat.web
+ const options={model:assistantChoice.profile.model,effort:assistantChoice.effort,web:chat.web}
  chat.pending=true
  chat.refresh=refresh
  chat.error=''
@@ -106,17 +118,17 @@ async function sendChat(message,refresh=false){
  if(aiInput.value.trim()===message)chat.draft=aiInput.value=''
  if(message)appendChat('user',message)
  updateComposer()
- if(!aiForm.hidden)aiInput.focus()
+ if(!aiForm.hidden&&!aiForm.classList.contains('chooseOnly'))aiInput.focus()
  try{
   // The context window limits what is sent, not what the reader can scroll back to.
-  const {answer,cached,stale}=await api('ai-chat',{...chat.scope,message,refresh,turns:message?chat.turns.slice(-12):[]})
+  const {answer,cached,stale,sources}=await api('ai-chat',{...chat.scope,message,refresh,options,turns:message?chat.turns.slice(-12).map(({question,answer})=>({question,answer})):[]})
   if(stale){chat.stale=true;return}
-  if(message)chat.turns.push({question:message,answer})
+  if(message){chat.turns.push({question:message,answer,sources});chat.web=false}
   else{
    Object.assign(chat,{explanation:answer,cached,stale:false,turns:[]})
    if(activeChat===chat)aiFeed.replaceChildren()
   }
-  if(activeChat===chat)appendChat('assistant',answer,!message)
+  if(activeChat===chat)appendChat('assistant',answer,!message,sources)
  }catch(error){
   chat.error=error.message
   if(message&&!chat.draft)chat.draft=message
@@ -135,7 +147,7 @@ async function sendChat(message,refresh=false){
 }
 aiInput.oninput=()=>{
  activeChat.draft=aiInput.value
- aiForm.querySelector('button').disabled=activeChat.pending||!aiInput.value.trim()
+ aiForm.querySelector('[type=submit]').disabled=activeChat.pending||!aiInput.value.trim()
 }
 aiInput.onkeydown=e=>{
  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){
@@ -150,6 +162,8 @@ aiForm.onsubmit=e=>{
 }
 aiDrawer.addEventListener('close',()=>{
  if(aiDrawer.open)return
+ aiPicker.close()
+ if(activeChat)activeChat.web=false
  activeChat=null
  aiFeed.replaceChildren()
  aiStatus.replaceChildren()

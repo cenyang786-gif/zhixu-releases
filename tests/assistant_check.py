@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
             model=drawer.locator('#aiComposer #aiModel')
             expect(model).to_be_visible()
             expect(model).to_have_text(engine.current['model'])
-            expect(model.locator('svg')).to_be_visible()
+            expect(model.locator('svg.lucide-box')).to_be_visible()
             expect(drawer).not_to_contain_text('Enter 发送')
             expect(drawer.locator('#aiNotice')).not_to_contain_text(engine.current['model'])
             page.locator('#aiInput').fill('第一行')
@@ -170,7 +170,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert feed.evaluate('el=>el.scrollWidth<=el.clientWidth && el.clientHeight>80')
                 expect(page.locator('#aiInput')).to_be_in_viewport()
                 expect(model).to_be_in_viewport()
-                expect(page.locator('#aiComposer button')).to_be_in_viewport()
+                expect(page.locator('#aiComposer [type=submit]')).to_be_in_viewport()
                 assert model.evaluate("el=>el.getBoundingClientRect().right<=el.nextElementSibling.getBoundingClientRect().left")
                 assert page.locator('#aiRefresh').bounding_box()['height']>=44
             page.keyboard.press('Escape')
