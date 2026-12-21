@@ -79,7 +79,23 @@ with tempfile.TemporaryDirectory() as tmp:
             page.set_viewport_size(dict(width=390,height=750))
             page.evaluate("document.documentElement.dataset.theme='dark'")
             assert dialog.evaluate('d=>d.scrollWidth<=d.clientWidth')
+            # Cancellation must work while the network thread is blocked.
+            pending=folder/updates.PENDING
+            dialog.get_by_role('button',name='取消更新').click()
+            expect(dialog).to_be_hidden(timeout=2000)
+            assert not pending.exists() and not restart.called
             resume.set()
+            page.wait_for_timeout(300)
+            assert not pending.exists() and not restart.called
+            page.locator('.updateShortcut').first.click()
+            notice.get_by_role('button',name='下载更新').click()
+            expect(dialog).to_contain_text('秒后自动重启')
+            dialog.get_by_role('button',name='取消更新').click()
+            expect(dialog).to_be_hidden()
+            assert not pending.exists() and not restart.called
+            page.goto(url+'#settings')
+            page.locator('#updateBox').get_by_role('button',name='检查更新').click()
+            page.locator('#updateBox').get_by_role('button',name='下载更新').click()
             expect(dialog).to_contain_text('100%')
             expect(dialog).to_contain_text('秒后自动重启')
             page.wait_for_timeout(260)
@@ -89,9 +105,10 @@ with tempfile.TemporaryDirectory() as tmp:
             assert not restart.called
             pending=folder/updates.PENDING
             assert (pending/'patch').read_bytes()==blob
-            pending.rename(folder/'first')
+            page.locator('#updateBox').get_by_role('button',name='取消更新').click()
+            expect(page.locator('#toast')).to_contain_text('已取消更新')
+            assert not pending.exists() and not restart.called
             corrupt=True
-            page.goto(url+'#settings')
             page.reload()
             page.locator('#updateBox').get_by_role('button',name='下载更新').click()
             expect(page.locator('#toast')).to_contain_text('未能取得')

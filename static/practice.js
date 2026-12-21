@@ -387,10 +387,12 @@ function drawMemory({run,q,nav,ref},scrollTop){
   '<p class="warn">原文答案已变更或待确认。'+link('核对原文','edit('+q.id+')','file-search')+'</p>'
  const next=nav.findIndex(i=>!i.seen)
  const finish=button('结束背题',"move('end-practice')",'check')
- const last=run.done?primary('再背一轮','setup(current.run.b,memoryMode,current.run.subject)','rotate-ccw'):
+ const source=run.memory_source
+ const repeat=source?'openScopeMemory(current.run.memory_source,{previous:current.run.id})':'setup(current.run.b,memoryMode,current.run.subject)'
+ const last=run.done?primary('再背一轮',repeat,'rotate-ccw'):
   next>=0?primary('返回未看题',"move('read',"+next+')','arrow-right'):primary('完成本轮',"move('end-practice')",'check')
- main.innerHTML=head(memoryMode,layoutButton()+shortcutButton()+button('切换学科','setup(current.run.b,memoryMode,current.run.subject)','sliders-horizontal')+
-  (!run.done?finish:'')+button('返回题库','leave()','arrow-left'),tiny(esc(runTitle(run))+' · 只记录浏览进度，不计分'))+
+ main.innerHTML=head(memoryMode,layoutButton()+shortcutButton()+(source?'':button('切换学科',repeat,'sliders-horizontal'))+
+  (!run.done?finish:'')+button(source?'返回'+memoryLabel(source):'返回题库','leave()','arrow-left'),tiny(esc(runTitle(run))+' · 只记录浏览进度，不计分'))+
   typeSwitchBar(run,false)+'<div class="study"><section id="work" class="memory">'+questionNav(n,total,last)+
   '<div class="questionMeta row between wrap"><div class="row wrap">'+
   tag(q.subject,'violet')+tag(q.type,'blue')+choiceOrderHint(run,q)+tiny(esc(q.chapter))+'</div>'+markButtons(q)+'</div>'+
@@ -523,6 +525,12 @@ async function resetCurrentRun(){
 async function leave(){
  clearTimeout(autoSave);cache();await saving
  const {run}=current
+ if(run.memory_source){
+  const dest=memoryRoute(run.memory_source)
+  returningTo=previousViews.findLast(v=>v.path===dest)||null
+  if(returningTo)return go(dest)
+  return goFiltered(dest,dest==='history'?{}:{b:run.b||'',subject:run.subject==='*'?'':run.subject})
+ }
  if(run.mode===memoryMode)return goFiltered('bank/'+run.b,{subject:run.subject==='*'?'':run.subject})
  go(collectionFor(run)?.route||'bank/'+run.b)
 }

@@ -1,6 +1,7 @@
 """Signed, local-only staging of application updates. No credentials needed for downloads."""
 import base64, hashlib, io, json, os, re, shutil, tempfile, threading, zipfile
 import logging
+from collections import deque
 import diagnostics
 from pathlib import Path
 
@@ -10,6 +11,40 @@ LOCK=threading.Lock()
 # LOCK writes snapshots, and no file contents or URLs are exposed to the UI.
 _progress_lock=threading.Lock()
 _progress=dict(phase='idle')
+
+# Cancellation must be acknowledged even while the network reader holds LOCK.
+# A short queue also covers a cancel request arriving before its download.
+_transfer_lock=threading.Lock()
+_cancelled=deque(maxlen=32)
+_current=None
+_staged=None
+_stop=threading.Event()
+
+class DownloadCancelled(Exception):pass
+
+def check_cancelled():
+    if _stop.is_set():raise DownloadCancelled()
+
+def cancel_update(token):
+    with _transfer_lock:
+        if token and token not in _cancelled:_cancelled.append(token)
+        if _current is not None and (not token or token==_current):
+            _stop.set()
+            return dict(cancelled=True)
+        if token and token!=_staged:return dict(cancelled=True)
+    with LOCK:
+        if _restarting:raise ValueError('已开始重启，无法取消更新。')
+        if token and token!=_staged:return dict(cancelled=True)
+        pending=ROOT/PENDING
+        if pending.is_dir():
+            # Only detach our own two files. Never recursively remove user content.
+            if pending.is_symlink() or pending.resolve()!=ROOT.resolve()/PENDING or any(
+                    p.name not in ('manifest','patch') or not p.is_file() for p in pending.iterdir()):
+                raise ValueError('更新目录异常，未移除文件。')
+            with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+                pending.rename(Path(temp)/'cancelled')
+        _publish('cancelled')
+        return dict(cancelled=True)
 
 def download_progress():
     with _progress_lock:return dict(_progress)
@@ -48,6 +83,7 @@ def fetch(repo,asset,limit):
 
 def read_url(url,limit):
     import requests
+    check_cancelled()
     with requests.Session() as client:
         client.trust_env=False
         with client.get(url,stream=True,timeout=(6,20)) as response:
@@ -57,6 +93,7 @@ def read_url(url,limit):
             buf=bytearray()
             patch=url.endswith('/zhixu-patch.zip')
             for part in response.iter_content(16384 if patch else 65536):
+                check_cancelled()
                 buf.extend(part)
                 if len(buf)>limit:raise ValueError('更新文件超出大小限制')
                 if patch:_publish('downloading',received=len(buf),total=limit)
@@ -113,6 +150,7 @@ def lookup(repo,source,cfg):
 def get_release(repo,cfg,wanted=None):
     verified=None
     for source in sources(repo):
+        check_cancelled()
         if wanted:_publish('connecting',version=wanted,source=source,received=0)
         try:
             raw,info,prefix=lookup(repo,source,cfg)
@@ -128,7 +166,9 @@ def get_release(repo,cfg,wanted=None):
             _publish('verifying',received=len(blob))
             validate(info,blob)
             return source,raw,info,prefix,blob
+        except DownloadCancelled:raise
         except Exception:
+            check_cancelled()
             # Never reuse a failed mirror's manifest with a different mirror's patch.
             continue
     if verified:return verified
@@ -140,7 +180,11 @@ def state():
                 message=globals().get('notice',''))
 
 def request_update(data):
+    global _current,_staged
     action=data.get('action')
+    token=data.get('transfer','')
+    if not isinstance(token,str) or len(token)>64:raise ValueError('更新任务无效')
+    if action=='cancel':return cancel_update(token)
     if action=='progress':return download_progress()
     with LOCK:
         if action=='state':return state()
@@ -151,8 +195,14 @@ def request_update(data):
         repo=repo_name(cfg['repo'] or data.get('repo',''))
         try:
             wanted=data['version'] if action=='download' else None
-            if action=='download':version(wanted)
+            if action=='download':
+                version(wanted)
+                with _transfer_lock:
+                    if token and token in _cancelled:raise DownloadCancelled()
+                    _current=token
+                check_cancelled()
             source,raw,info,prefix,blob=get_release(repo,cfg,wanted)
+            check_cancelled()
             if not cfg['repo']:
                 cfg['repo']=repo
                 tmp=ROOT/(CONFIG+'.tmp')
@@ -169,9 +219,16 @@ def request_update(data):
                 folder.mkdir()
                 (folder/'manifest').write_bytes(raw)
                 (folder/'patch').write_bytes(blob)
-                folder.rename(ROOT/PENDING)
+                with _transfer_lock:
+                    check_cancelled()
+                    folder.rename(ROOT/PENDING)
+                    _staged=token
+                    _current=None
             _publish('ready')
             return dict(**state(),source=source,latest=info['version'],size=info['size'])
+        except DownloadCancelled:
+            _publish('cancelled')
+            return dict(cancelled=True)
         except ValueError:
             if action=='download':_publish('failed')
             raise
@@ -179,6 +236,11 @@ def request_update(data):
             if action=='download':_publish('failed')
             if diagnostics.permission_error(exc):raise
             raise ValueError('无法获取更新，请检查网络连接和软件目录写入权限。') from exc
+        finally:
+            if action=='download':
+                with _transfer_lock:
+                    _current=None
+                    _stop.clear()
 
 def apply_pending():
     """Called under the startup mutex, before importing the application."""

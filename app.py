@@ -447,7 +447,38 @@ def edit_answer(c,d):
 
 MEMORY_MODE='背题模式'
 
+MEMORY_SOURCES={'all':None,'wrong':'wrong','favorites':'fav','focus':'focus',
+                'master':'master','frequent':'frequent','history':None,'record':None}
+
+def list_memory_scope(c,d):
+    source=d['memory_source']
+    check(source in MEMORY_SOURCES,'未知的背题范围')
+    b,subject=d.get('b') or None,d.get('subject') or '*'
+    if 'previous' in d:
+        previous=get(c,'runs',d['previous'])
+        check(not previous['deadline'] or previous['done'],'请先交卷再背题')
+        if previous['mode']==MEMORY_MODE:
+            view=load(previous['memory_view']) if previous['memory_view'] else {}
+            check(view.get('source')==source,'请选择相同来源的背题记录')
+        else:
+            check(source=='record','请选择背题记录')
+        b,subject=previous['b'],previous['subject'] or '*'
+        ids=[q for q, in c.execute('select q from items where r=? order by n',(previous['id'],))]
+    elif source=='history':
+        ids=[q for q, in c.execute("""select q from attempt_history join runs on runs.id=r
+            where not skipped and (not deadline or done) group by q order by max(at) desc,q""")]
+    else:
+        ids=d.get('ids')
+        check(source!='record' and isinstance(ids,list) and all(type(i)==int for i in ids))
+    mark=MEMORY_SOURCES[source]
+    available={q['id']:q for q in listing(c,b) if (not mark or q[mark])
+               and (subject=='*' or q['subject']==subject)}
+    scope=[available[i] for i in dict.fromkeys(ids) if i in available]
+    return b,subject,scope,[q for q in scope if q['has_original']]
+
 def practice_scope(c,d):
+    if d['mode']==MEMORY_MODE and d.get('memory_source'):
+        return list_memory_scope(c,d)
     b=d['b']
     mode=d['mode']
     mark={'收藏题目':'fav','不会的题':'focus','已掌握':'master','易错题':'frequent'}.get(mode)
@@ -522,7 +553,7 @@ def newrun(c,d):
         deadline=now()+minutes*60
     pos=next(i for i,q in enumerate(qs) if q['type']==selected) if selected else 0
     r=put(c,'runs',b=b,mode=mode,started=now(),deadline=deadline,subject=subject,pos=pos,
-          memory_view=dump(dict(type=selected,positions={})) if memory else None,
+          memory_view=dump(dict(type=selected,positions={},source=d.get('memory_source',''))) if memory else None,
           shuffle_options=int(d.get('shuffle_options') is True))
     c.executemany('insert into items(r,n,q) values (?,?,?)',((r,n,q['id']) for n,q in enumerate(qs)))
     return dict(r=r)
@@ -601,7 +632,7 @@ def tutor_options(run,item,q):
     rows=display.get('display_options',opts)
     return [text for _,text in rows],{key:opts[i][0] for i,(key,_) in enumerate(rows)}
 
-def tutor_question(c,item,q,options,mapping):
+def tutor_question(c,item,q,options,mapping,vision):
     # A submitted result can contain a historical copy of the reference answer.
     ref=disclosed(c,q)
     data=dict(题型=q['type'],题干=q['body'],答案状态=ref['status'],
@@ -627,7 +658,7 @@ def tutor_question(c,item,q,options,mapping):
                 value=''.join(sorted(data['原题到当前'].get(k,k) for k in value))
             data['已提交作答']=value
     if pics:
-        if engine.current.get('vision'):data['附图顺序']=list(pics)
+        if vision:data['附图顺序']=list(pics)
         else:
             check(data['题干'].strip(),'本题需要图片识别，请先连接支持图片的模型')
             data['未附图片']=list(pics)
@@ -667,7 +698,9 @@ def question_chat(d,message,turns):
             return dict(answer=explanation,cached=True)
         check(not message or explanation,'本题解析已过期，请重新解析')
         check(engine.current,'请先连接模型，再使用 AI 解题')
-        question,pics=tutor_question(c,item,q,options,mapping)
+        selection=d.get('options')
+        vision=engine.assistant_options(selection)['vision'] if selection else engine.current.get('vision')
+        question,pics=tutor_question(c,item,q,options,mapping,vision)
     if message:
         question['首次解答']=explanation
         return engine.tutor(question,message,turns,pics,d.get('options'))
@@ -756,7 +789,9 @@ def run_history(c):
         from runs join items on r=id group by id order by id desc""",MEMORY_MODE)
     for run in runs:
         view=run.pop('memory_view',None)
-        selected=load(view)['type'] if view else ''
+        info=load(view) if view else {}
+        if info.get('source'):run['memory_source']=info['source']
+        selected=info.get('type','')
         if not selected:continue
         rows=[row for row in memory_roster(c,run) if row['type']==selected]
         if rows:
@@ -904,6 +939,7 @@ def session(d):
                 nav[row['n']].update(score=load(row['result'])['score'],type=qq['type'],topic=qq['topic'] or qq['chapter'] or qq['type'])
         if memory:
             nav=[dict(nav[row['n']],n=j) for j,row in enumerate(visible)]
+            if run['memory_view']:run['memory_source']=load(run['memory_view']).get('source','')
             run.update(pos=index,memory_type=selected,memory_counts=counts,
                        legacy_memory=not run['memory_view'] and not run['done'] and len(counts)==1)
             # An answer may have been edited or unconfirmed since this list was saved.

@@ -146,7 +146,9 @@ function pop(title,html,wide=false){
 }
 function toggleMenu(){document.body.classList.toggle('menu')}
 function go(path){modal.close();document.body.classList.remove('menu');if(location.hash=='#'+path)render();else location.hash=path}
-const runTitle=r=>r.b?bank(r.b)?.name:r.mode==='收藏题目'?'跨题库收藏':'跨题库 · '+r.mode
+const memoryRoute=source=>source==='record'?'history':source
+const memoryLabel=source=>source==='frequent'?'易错题':nav.find(([key])=>key===memoryRoute(source))?.[2]||'背题模式'
+const runTitle=r=>r.memory_source?((r.b?bank(r.b)?.name+' · ':'')+memoryLabel(r.memory_source)):r.b?bank(r.b)?.name:r.mode==='收藏题目'?'跨题库收藏':'跨题库 · '+r.mode
 function activeRun(){
  // Old unfinished sessions stay in history. Only a timed exam needs a reminder across restarts.
  const runs=S?.runs||[]
@@ -360,7 +362,7 @@ async function deleteFile(id){
 }
 function banks(){
  const subjects=subjectCardList(),rows=regularBanks()
- main.innerHTML=head('我的题库',trashButton()+button('新建题库','editBank()','plus')+primary('导入资料','upload()','upload'))+
+ main.innerHTML=head('我的题库',button('背题模式','setup(0,memoryMode)','book-open')+trashButton()+button('新建题库','editBank()','plus')+primary('导入资料','upload()','upload'))+
   subjects+(!subjects||rows.length?card('全部题库 · '+rows.length,bankList(rows)):'')+
   card('资料与导入报告',fileList(S.files),batchButton(S.files))
 }
@@ -732,19 +734,44 @@ async function practiceCollection(random=false,previous=null,only=null){
  const res=await api('new',{...scope,mode:group.mode,random})
  go('practice/'+res.r)
 }
+const memoryButton=()=>button('背题模式','startListMemory()','book-open')
+function startListMemory(){
+ if(route==='history')return openScopeMemory('history')
+ return openScopeMemory(route,{ids:collectionIds,b:Number(filter.b)||0,subject:filter.subject||'*'})
+}
+async function openScopeMemory(source,scope={}){
+ const options={mode:memoryMode,memory_source:source,...scope}
+ const path=location.hash
+ const {total,available}=await api('range-preview',options)
+ if(path!==location.hash)return
+ const label=source==='history'?'已作答题目（去重）':source==='record'?'本轮全部题目':memoryLabel(source)
+ const detail=!total?'当前范围暂无题目。':!available?'没有已确认的原文答案，请先核对资料。':
+  '逐题显示标准答案，只记录浏览进度，不计分。'+(total>available?'跳过 '+(total-available)+' 道没有已确认原文答案的题。':'')
+ pop(memoryMode,'<p><b>'+esc(label)+' · 可背 '+available+' / '+total+' 题</b></p>'+tiny(detail)+
+  (available?'<label class="row"><input type="checkbox" id="random">随机排序</label>'+
+   '<label class="row"><input type="checkbox" id="shuffleOptions">打乱选项（单选、多选）</label>'+
+   '<div class="row end space"><button class="primary" id="startMemory">'+icon('book-open')+'开始背题</button></div>':''))
+ if(available)$('#startMemory').onclick=async function(){
+  this.disabled=true
+  try{
+   const res=await api('new',{...options,random:$('#random').checked,shuffle_options:$('#shuffleOptions').checked})
+   go('practice/'+res.r)
+  }finally{this.disabled=false}
+ }
+}
 function questionPage(){
  const group=collectionFor()
  if(group){
   const unfinished=S.runs.find(r=>r.mode===group.mode&&!r.done&&(!filter.b||r.b==filter.b)&&(!filter.subject||r.subject===filter.subject))
   const back=route==='frequent'?button('返回错题本',"go('wrong')",'arrow-left'):''
-  main.innerHTML=head(group.title,back+'<div id="favoriteActions" class="row wrap"></div>',tiny(group.field==='frequent'?'累计答错 2 次自动加入重点复习，按错误次数从多到少排列。连续答对 3 次或标记已掌握后移出，手动标记的「不会」保留。':group.field==='master'?'连续答对 3 次或手动标记后加入。答错或部分正确时移出，不会清除收藏和手动标记的「不会」。':'练习包含筛选后的所有分页。开始后，标记变动在下一轮生效。'))+
+  main.innerHTML=head(group.title,back+memoryButton()+'<div id="favoriteActions" class="row wrap"></div>',tiny(group.field==='frequent'?'累计答错 2 次自动加入重点复习，按错误次数从多到少排列。连续答对 3 次或标记已掌握后移出，手动标记的「不会」保留。':group.field==='master'?'连续答对 3 次或手动标记后加入。答错或部分正确时移出，不会清除收藏和手动标记的「不会」。':'练习包含筛选后的所有分页。开始后，标记变动在下一轮生效。'))+
    (unfinished?card('上次练习',runList([unfinished])):'')+'<section id="questions"></section>'
   listQuestions()
   return
  }
  const mode=route=='wrong'?'错题重做':'按条件练习'
  const frequent=route==='wrong'?button('易错题 · '+S.questions.filter(q=>q.frequent).length,"go('frequent')",'flame'):''
- main.innerHTML=head(nav.find(x=>x[0]==route)[2],frequent+primary('开始练习',"setup(Number(filter.b)||0,'"+mode+"')",'play'))+'<section id="questions"></section>'
+ main.innerHTML=head(nav.find(x=>x[0]==route)[2],frequent+memoryButton()+primary('开始练习',"setup(Number(filter.b)||0,'"+mode+"')",'play'))+'<section id="questions"></section>'
  listQuestions()
 }
 function filterBy(k,v){if(k=='b'){filter={};questionSelection=null}if(k=='subject')filter={b:filter.b};filter[k]=v;pageNo=0;listQuestions()}
@@ -757,8 +784,8 @@ function listQuestions(){
  if(route==='frequent')rows.sort((a,b)=>b.mistakes-a.mistakes)
  const qs=rows.filter(q=>['chapter','type','topic','level'].every(k=>!filter[k]||filter[k]==q[k]||(k==='level'&&filter[k]==='已掌握'&&q.master))&&q.body.toLowerCase().includes((filter.search||'').toLowerCase()))
  pageNo=Math.min(pageNo,Math.max(0,Math.ceil(qs.length/25)-1))
+ collectionIds=qs.map(q=>q.id)
  if(group){
-  collectionIds=qs.map(q=>q.id)
   $('#favoriteActions').innerHTML=qs.length?
    button('随机练习','practiceCollection(true)','shuffle')+primary('只练'+group.short+' · '+qs.length+' 题','practiceCollection()','play'):
    (S.questions.some(included)?button('清除筛选',"filterBy('b','')",'rotate-ccw'):button('去全部题目',"go('all')",'list-checks'))
@@ -831,8 +858,8 @@ function historyPage(){
  for(const id of selectedRuns)if(!ids.has(id))selectedRuns.delete(id)
  pageNo=Math.min(pageNo,Math.max(0,Math.ceil(ids.size/25)-1))
  const tools=ids.size?'<div class="row wrap"><label class="runSelect"><input type="checkbox" id="selectAllRuns" onchange="selectRuns(0,this.checked)">全选全部记录</label><small id="runCount"></small><button id="deleteSelected" class="danger" onclick="requestDeleteRuns()">'+icon('trash-2',16)+'删除所选</button></div>':''
- const rows=S.runs.slice(pageNo*25,pageNo*25+25).map(r=>'<div class="runEntry"><input aria-label="选择记录 '+r.id+'" type="checkbox" class="runCheck" value="'+r.id+'" onchange="selectRuns('+r.id+',this.checked)">'+runList([r])+button('删除','requestDeleteRuns('+r.id+')','trash-2','link danger')+'</div>').join('')
- main.innerHTML=head('学习记录')+card('练习与考试',(rows||empty('暂无练习记录'))+(ids.size>25?pager(ids.size,'historyPage();paint()'):''),tools)+card('最近作答',logList(S.history.slice(0,50)))
+ const rows=S.runs.slice(pageNo*25,pageNo*25+25).map(r=>'<div class="runEntry"><input aria-label="选择记录 '+r.id+'" type="checkbox" class="runCheck" value="'+r.id+'" onchange="selectRuns('+r.id+',this.checked)">'+runList([r])+(r.mode===memoryMode||r.deadline&&!r.done?'':button('背题',"openScopeMemory('record',{previous:"+r.id+"})",'book-open','link runMemory'))+button('删除','requestDeleteRuns('+r.id+')','trash-2','link danger')+'</div>').join('')
+ main.innerHTML=head('学习记录',memoryButton())+card('练习与考试',(rows||empty('暂无练习记录'))+(ids.size>25?pager(ids.size,'historyPage();paint()'):''),tools)+card('最近作答',logList(S.history.slice(0,50)))
  syncRunChecks()
 }
 function settings(){
@@ -841,6 +868,7 @@ function settings(){
  card('本地数据','<p>'+regularBanks().length+' 个题库 · '+(S.subjectLibrary?unique(pool(S.subjectLibrary),'subject').length:0)+' 门独立学科 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
  updatePanel('state')
 }
+let transferId="",cancelling=false
 let availableUpdate=null,noticeDismissed=false,updateDownload=null,restarting=false
 let checking=null,lastChecked=0,checkEpoch=0,restartTimer,updateMessageShown=false,remindAfter=0
 const updateDialog=$('#updateDialog')
@@ -861,20 +889,50 @@ function canRestart(){
  if(S.runs.some(r=>!r.done&&r.deadline>Date.now()/1000))return '模拟考试还在进行，请交卷后再重启。'
  return ''
 }
+function cancelButton(){return button('取消更新','cancelUpdate()','x','cancelUpdate')}
+async function cancelUpdate(){
+ if(restarting||cancelling)return
+ cancelling=true
+ clearInterval(restartTimer)
+ checkEpoch++
+ const job=updateDownload
+ document.querySelectorAll('.cancelUpdate').forEach(b=>{b.disabled=true;b.textContent='正在取消…'})
+ try{
+  const result=await api('update',{action:'cancel',transfer:transferId})
+  if(!result.cancelled)throw Error('未能确认取消，请检查更新状态。')
+  updateDownload=null
+  transferId=''
+  updateDialog.close()
+  if(availableUpdate?.pending)availableUpdate=null
+  dismissUpdate()
+  if(route==='settings')updatePanel('state')
+  say('已取消更新，继续使用当前版本。')
+ }catch(e){
+  updateDialog.close()
+  updateDownload=null
+  if(job)await job.catch(()=>{})
+  availableUpdate=null
+  const state=await api('update',{action:'state'})
+  rememberUpdate(state)
+  if(route==='settings')updatePanel('state')
+  say(state.pending?'取消未完成，更新仍待安装。请在设置中重试。':e.message)
+ }finally{cancelling=false}
+}
 function deferRestart(reason=''){
  clearInterval(restartTimer)
- if(restarting)return
+ if(restarting||cancelling)return
  updateDialog.close()
  dismissUpdate()
  if(route==='settings')updatePanel('state')
  say(reason||'更新已就绪，下次打开知序时生效。')
 }
 async function restartUpdate(btn){
- if(restarting)return
+ if(restarting||cancelling)return
  clearInterval(restartTimer)
  const blocked=canRestart()
  if(blocked)return deferRestart(blocked)
  restarting=true
+ document.querySelectorAll('.cancelUpdate').forEach(b=>b.disabled=true)
  btn.disabled=true
  btn.textContent='正在重启…'
  if(updateDialog.open){
@@ -923,7 +981,7 @@ function showUpdateNotice(error=''){
    '更新包约 '+Math.ceil(u.size/1024)+' KB。'+(u.desktop?'校验后自动重启，可稍后重启。':'重启后生效。')+'题库和进度会保留。'
  box.innerHTML='<div class="row">'+badge(u.pending?'circle-check-big':'download',u.pending?'green':'blue')+
   '<div class="grow"><h2>'+heading+'</h2>'+tiny(esc(error)||message)+'</div></div>'+
-  '<div class="row noticeActions">'+(u.pending?(u.desktop?button('稍后重启','dismissUpdate()','','plain')+restartButton():primary('知道了','dismissUpdate()')):
+  '<div class="row noticeActions">'+(u.pending?cancelButton()+(u.desktop?button('稍后重启','dismissUpdate()','','plain')+restartButton():primary('知道了','dismissUpdate()')):
   button('稍后提醒','dismissUpdate()','','plain')+(u.full?primary('查看更新',"go('settings')"):
    updateDownload?'<button disabled>正在下载并校验…</button>':primary(error?'重试下载':'下载更新','downloadFromNotice()','download')))+'</div>'
  paint()
@@ -937,7 +995,7 @@ function rememberUpdate(u){
  showUpdateNotice()
 }
 function checkAtStartup(){
- if(checking||updateDownload||restarting||availableUpdate?.pending||updateDialog.open)return
+ if(checking||updateDownload||cancelling||restarting||availableUpdate?.pending||updateDialog.open)return
  const epoch=checkEpoch
  lastChecked=Date.now()
  checking=(async()=>{
@@ -968,7 +1026,7 @@ function showTransfer(u){
   '<progress id="transferBar" max="100" aria-label="更新下载进度"></progress>'+
   '<div class="row between transferInfo"><small id="transferBytes"></small><small id="transferSource"></small></div>'+
   '<p id="transferHint">'+(u.desktop?'校验通过后将自动重启知序，你可以选择稍后重启。':'校验通过后请手动重启服务。')+'</p>'+
-  '<div id="transferActions" class="row wrap"></div>'
+  '<div id="transferActions" class="row wrap">'+cancelButton()+'</div>'
  if(!updateDialog.open)updateDialog.showModal()
  updateDialog.oncancel=e=>{
   e.preventDefault()
@@ -995,7 +1053,7 @@ function readyToRestart(){
  const reason=canRestart()
  if(reason)return deferRestart(reason)
  $('#transferTitle').textContent='更新已就绪'
- $('#transferActions').innerHTML='<button id="transferLater" onclick="deferRestart()">稍后重启</button>'+restartButton()
+ $('#transferActions').innerHTML=cancelButton()+'<button id="transferLater" onclick="deferRestart()">稍后重启</button>'+restartButton()
  $('#transferLater').focus()
  paint()
  let remaining=3
@@ -1007,12 +1065,13 @@ function readyToRestart(){
  tick()
 }
 async function downloadFromNotice(){
- if(!availableUpdate||availableUpdate.full||updateDownload||restarting||updateDialog.open)return
+ if(cancelling||!availableUpdate||availableUpdate.full||updateDownload||restarting||updateDialog.open)return
  const u=availableUpdate
  if(u.pending)return
  checkEpoch++
  showTransfer(u)
- updateDownload=api('update',{action:'download',version:u.latest})
+ transferId=crypto.randomUUID()
+ updateDownload=api('update',{action:'download',version:u.latest,transfer:transferId})
  const job=updateDownload
  let timer
  const pollProgress=async()=>{
@@ -1028,6 +1087,8 @@ async function downloadFromNotice(){
  timer=setTimeout(pollProgress,80)
  try{
   const result=await job
+  if(job!==updateDownload||cancelling)return
+  if(result.cancelled){updateDownload=null;updateDialog.close();return say('已取消更新。')}
   if(!result.pending)throw Error('未能确认下载完成，请重试。')
   updateDownload=null
   rememberUpdate(result)
@@ -1040,6 +1101,7 @@ async function downloadFromNotice(){
    say('更新已下载，请退出服务并重新打开知序。')
   }
  }catch(e){
+  if(job!==updateDownload||cancelling)return
   updateDownload=null
   updateDialog.close()
   showUpdateNotice(e.message)
@@ -1069,7 +1131,7 @@ async function updatePanel(action){
   }else if(r.pending){
    message='更新已下载并通过校验。请保存作答，退出所有知序窗口并重新打开，更新将在启动时安装。'
    if(r.desktop)message='更新已下载并通过校验。点击立即重启，知序会关闭当前窗口、安装更新并自动重新打开。也可以稍后再重启。'
-   controls=tag('重启后生效','green')+(r.desktop?restartButton():'')
+   controls=tag('重启后生效','green')+cancelButton()+(r.desktop?restartButton():'')
   }else if(r.newer){
    message='发现新版本 '+r.latest+(r.full?'，运行环境已变化，请下载完整包覆盖升级。':'，更新包约 '+Math.ceil(r.size/1024)+' KB。'+(r.desktop?'校验成功后将自动重启，可稍后重启。':''))
    controls=r.full?linkToFull:primary('下载更新','downloadFromNotice()','download')
@@ -1096,10 +1158,48 @@ function connectionInfo(){
  const a=S.connection
  return '<div class="row">'+badge('cloud')+'<div><b>'+esc(a.configured?a.model:'尚未连接云端模型')+'</b>'+tiny(a.configured?esc(new URL(a.url).host):'连接后可使用智能识别和主观题批改')+'</div></div>'
 }
+let editingProvider=''
+function profileList(){
+ const profiles=S.connection.profiles||[]
+ return card('助手供应商',tiny('切换助手模型不会改变导入与批改使用的默认连接。')+
+  profiles.map((p,i)=>'<div class="providerRow"><b>'+esc(p.name)+'</b>'+tiny(esc(new URL(p.url).host)+' · '+esc(p.model)+(p.remember?'':' · 仅本次'))+
+   '<div class="row wrap">'+button('编辑','editProvider('+i+')','pencil','link')+
+   button('设为默认','manageProvider('+i+',true)','','link')+button('移除','manageProvider('+i+',false)','','link danger')+'</div></div>').join('')+
+  (S.remote?button('添加供应商','editProvider()','plus'):'<p>可先建立默认连接，或将已有供应商设为默认。</p>'))
+}
+async function manageProvider(i,makeDefault){
+ if($('.connectGrid section').inert)return
+ const p=S.connection.profiles[i]
+ if(!confirm(makeDefault?'使用「'+p.name+'」作为导入、批改和助手的默认连接？原连接会保留。':'移除「'+p.name+'」和它保存的密钥？'))return
+ const reply=await api('connection',{action:makeDefault?'default':'remove',provider:p.id})
+ S.connection=reply;S.remote=reply.configured;S.vision=reply.vision
+ if(route==='ai'){connectionPage();paint()}
+}
+function editProvider(i){
+ if($('.connectGrid section').inert)return
+ const p=S.connection.profiles[i]
+ editingProvider=p?.id||'new'
+ $('#providerName').parentElement.hidden=false
+ $('#providerName').value=p?.name||''
+ $('#disconnectDefault')?.setAttribute('hidden','')
+ $('#cancelProvider').hidden=false
+ const idx=p?providers.findIndex(row=>row[1]===p.url):4
+ preset(idx<0?4:idx,!!p)
+ $('#editorTitle').textContent=p?'编辑供应商':'添加供应商'
+ $('#remember').checked=p?.remember??true
+ $('#providerName').focus()
+}
+function editingConnection(){
+ return editingProvider?S.connection.profiles.find(p=>p.id===editingProvider):S.connection
+}
 function editConnection(){
  const c=S.connection
  if(route!=='ai')return go('ai')
  if($('.connectGrid section').inert)return
+ editingProvider=''
+ $('#providerName').parentElement.hidden=true
+ $('#disconnectDefault')?.removeAttribute('hidden')
+ $('#cancelProvider').hidden=true
  const i=providers.findIndex(p=>p[1]===c.url)
  preset(i<0?4:i,true)
  $('#remember').checked=c.remember
@@ -1112,9 +1212,11 @@ function editConnection(){
  paint()
 }
 function connectionPage(){
+ editingProvider=''
  const c=S.connection
  main.innerHTML=head('连接 AI',importDraft?primary('返回导入','go(importDraft.path)','arrow-left'):'',tiny('填写你自己的云端接口，保存后立即生效。'))+
  '<div class="connectGrid"><section><div class="row between title"><h2 id="editorTitle">模型连接</h2>'+tag(c.status,c.status=='已连接'?'green':c.status=='连接异常'?'red':'')+'</div>'+
+ '<label hidden>供应商名称（选填）<input id="providerName" maxlength="60" placeholder="默认使用接口域名"></label>'+
  '<div id="services">'+providers.map(([name],i)=>button(name,'preset('+i+')')).join('')+'</div>'+
  '<div class="keyHeader"><label for="keyInput">API Key</label><a id="getKey" target="_blank" rel="noopener noreferrer">获取密钥 ↗</a></div>'+
  '<div class="secret"><input id="keyInput" type="password" spellcheck="false" autocomplete="off" placeholder="粘贴 API Key"><button class="plain" aria-label="显示或隐藏密钥" onclick="revealKey()">'+icon('eye')+'</button></div>'+
@@ -1124,9 +1226,9 @@ function connectionPage(){
  '<label class="row"><input type="checkbox" id="vision">模型支持图片识别与图形批改</label>'+
  '<label class="row"><input type="checkbox" id="remember" '+(c.remember?'checked':'')+'>在此 Windows 账户加密保存密钥</label>'+tiny('取消勾选后，密钥仅在这次服务运行期间有效。')+
  '<div id="connectionResult" role="status"></div>'+
- '<div class="actions">'+(c.configured?button('断开连接',"connectAI('disconnect')",'unlink','danger'):'')+button('测试连接',"connectAI('test')",'activity')+primary('验证并保存',"connectAI('save')",'check')+'</div></section>'+
+ '<div class="actions">'+'<button id="cancelProvider" hidden onclick="connectionPage();paint()">取消编辑</button>'+(c.configured?'<span id="disconnectDefault">'+button('断开连接',"connectAI('disconnect')",'unlink','danger')+'</span>':'')+button('测试连接',"connectAI('test')",'activity')+primary('验证并保存',"connectAI('save')",'check')+'</div></section>'+
  '<div>'+(c.configured?'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>当前连接</h2><button class="link" aria-label="编辑当前连接">'+icon('pencil',16)+'编辑</button></div>'+connectionInfo()+'</section>':card('当前连接',connectionInfo()))+
- card('使用说明','<p>可选预设，也可以使用自定义 HTTPS 地址。模型 ID 支持手动填写。</p><p>测试只发送一条简短请求，不包含题目或文件。验证通过后，密钥由 Windows 加密保存。</p><p>启用后，服务商会收到需要识别的资料片段、图片或待批改的作答和原文答案，可能产生费用。请只连接可信服务。</p>'+tiny('未连接时仍可按原文标记提取文字、练习和批改客观题。'))+'</div></div>'
+ profileList()+card('使用说明','<p>可选预设，也可以使用自定义 HTTPS 地址。模型 ID 支持手动填写。</p><p>测试只发送一条简短请求，不包含题目或文件。验证通过后，密钥由 Windows 加密保存。</p><p>启用后，服务商会收到需要识别的资料片段、图片或待批改的作答和原文答案，可能产生费用。请只连接可信服务。</p>'+tiny('未连接时仍可按原文标记提取文字、练习和批改客观题。'))+'</div></div>'
  const i=providers.findIndex(p=>p[1]===c.url)
  preset(i<0?4:i,true)
  for(const el of $$('.connectGrid input,.connectGrid select'))el.addEventListener('input',()=>{
@@ -1143,8 +1245,8 @@ function connectionPage(){
  })
 }
 function keyHint(){
- const c=S.connection
- const same=c.configured&&c.url==$('#serviceUrl').value.trim()&&c.protocol==$('#protocol').value
+ const c=editingConnection()
+ const same=c&&(c.configured||c.id)&&c.url==$('#serviceUrl').value.trim()&&c.protocol==$('#protocol').value
  $('#keyInput').placeholder=same?'已保存密钥，留空继续使用':'粘贴此接口的 API Key'
 }
 function revealKey(){
@@ -1154,8 +1256,8 @@ function revealKey(){
  paint()
 }
 function preset(i,restore=false){
- const [name,url,protocol,model,vision,href]=providers[i],c=S.connection
- if(!restore)$('#editorTitle').textContent='模型连接'
+ const [name,url,protocol,model,vision,href]=providers[i],c=editingConnection()
+ if(!restore&&!editingProvider)$('#editorTitle').textContent='模型连接'
  $$('#services button').forEach((el,j)=>el.classList.toggle('selected',j===i))
  $('#keyInput').value=''
  $('#keyInput').type='password'
@@ -1182,7 +1284,7 @@ async function fetchModels(btn){
  btn.disabled=true
  el.className='blue';el.textContent='正在获取该接口可用模型…'
  try{
-  const r=await api('connection',{action:'models',url,key,protocol})
+  const r=await api('connection',{action:'models',url,key,protocol,provider:editingProvider})
   const cur=$('#modelId').value.trim()
   $('#modelList').innerHTML=opts(r.models)
   $('#modelPicker').innerHTML=field('选择可用模型（共 '+r.models.length+' 个）',sel('modelSelect',r.models,r.models.includes(cur)?cur:'','请选择模型','pickModel(this.value)'))
@@ -1241,9 +1343,9 @@ function zoomStep(delta){
 }
 function zoomReset(){zoomState.scale=1;zoomState.x=0;zoomState.y=0;applyZoom()}
 async function connectAI(action){
- if(action=='disconnect'&&!confirm('断开当前连接并清除软件保存的密钥？'))return
+ if(action=='disconnect'&&!confirm('断开默认连接并清除它的密钥？其他供应商会保留。'))return
  const el=$('#connectionResult')
- const data={action}
+ const data={action,provider:editingProvider,name:$('#providerName').value}
  if(action!='disconnect'){
   data.url=$('#serviceUrl').value.trim()
   data.model=$('#modelId').value.trim()
@@ -1273,7 +1375,7 @@ async function connectAI(action){
    S.connection=reply;S.remote=reply.configured;S.vision=reply.vision
    connectionPage();paint()
    $('#connectionResult').className='green'
-   $('#connectionResult').textContent=action=='disconnect'?'已断开，软件中保存的密钥已清除。':'已连接并保存，新的识别与批改请求将使用此模型。'
+   $('#connectionResult').textContent=action=='disconnect'?'已断开，默认连接的密钥已清除。':data.provider?'供应商已保存，可在 AI 助手中切换。':'已连接并保存，新的识别与批改请求将使用此模型。'
   }
  }catch(error){el.className='red';el.textContent=error.message}
  finally{panel.inert=false}

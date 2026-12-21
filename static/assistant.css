@@ -67,8 +67,14 @@ body:has(#aiDrawer[open]){overflow:hidden}
 #aiComposer #aiEffort,#aiComposer #aiFeatures{background:none;border:0;color:var(--sub,var(--muted));font-size:13px;padding:7px}
 #aiComposer #aiFeatures[aria-pressed=true],#aiComposer :is(#aiEffort,#aiFeatures):hover{color:var(--blue);background:var(--chosen,#edf4ff)}
 #aiComposer [type=submit]{margin-left:auto}
-#aiPicker{padding:12px 18px 18px;width:min(365px,calc(100vw - 32px));max-height:80dvh;margin:auto;overflow:auto;border-radius:17px;color:var(--ink);background:var(--surface)}
-#aiPicker::backdrop{background:#0b172d44;backdrop-filter:none}
+#aiPicker{
+ position:absolute;inset:auto;z-index:3;margin:0;padding:8px 14px 12px;
+ width:min(344px,calc(100% - 20px));max-width:none;overflow:auto;overscroll-behavior:contain;
+ border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);
+ box-shadow:0 6px 24px #09183226
+}
+#aiComposer :is(#aiEffort,#aiFeatures,#aiModel)[aria-expanded=true]{color:var(--blue);background:var(--chosen,#edf4ff)}
+#aiModel[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
 #aiPicker h3{font-size:16px;margin:0}
 #aiPicker .aiOptions{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
 #aiPicker .aiOptions small{line-height:1.6;font-size:12px;margin-block:5px}
@@ -91,3 +97,8 @@ body:has(#aiDrawer[open]){overflow:hidden}
  #aiComposer .row{flex:1 1 74%}
  #aiComposer.chooseOnly .row{flex:1}
 }
+
+.providerRow{padding:12px 0;border-bottom:1px solid var(--line);margin-bottom:12px;overflow-wrap:anywhere}
+.connectGrid [hidden]{display:none}
+#aiPicker select{font-size:14px;width:100%;min-width:0}
+#aiPicker .aiOptions small{overflow-wrap:anywhere}

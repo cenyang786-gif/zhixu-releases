@@ -8,18 +8,26 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ.update(STUDY_DATA=tmp,LOCALAPPDATA=tmp,PYTHON_DOTENV_DISABLED='1',PORT='0')
     import app,engine
     app.timer=lambda:None
-    engine.current=dict(url=engine.DEFAULT,key='mock-secret',protocol='chat',model='deepseek-flash',vision=True)
+    engine.ENV=Path(tmp)/'.env'
+    engine.current=dict(remember=True,url=engine.DEFAULT,key='mock-secret',protocol='chat',model='deepseek-flash',vision=True)
     posts=[]
     class Result:
         status_code=200
         def __init__(self,data):self.data=data
         def json(self):return self.data
     def get(url,**kw):
+        if url=='https://alt.invalid/v1/models':
+            assert kw['headers']['Authorization']=='Bearer alt-secret'
+            return Result(dict(data=[dict(id='deepseek-flash'),dict(id='alt-model')]))
         assert url=='https://api.deepseek.com/models'
         assert kw['headers']['Authorization']=='Bearer mock-secret'
         return Result(dict(data=[dict(id=x) for x in ['deepseek-flash','deepseek-v4-pro','another-model']]))
     def post(url,**kw):
         data=kw['json']
+        if url.startswith('https://alt.invalid/'):
+            assert kw['headers']['Authorization']=='Bearer alt-secret'
+            posts.append((url,data))
+            return Result(dict(choices=[dict(message=dict(content=json.dumps(dict(ok=True,answer='第二接口回答'))))]))
         posts.append((url,data))
         if url.endswith('/tools/search'):
             return Result(dict(results=[dict(url='javascript:alert(1)',title='unsafe'),dict(url='https://example.org/',title='示例网站',summary='测试摘要')]))
@@ -46,10 +54,33 @@ with tempfile.TemporaryDirectory() as tmp:
                 if '--screens' in sys.argv:
                     dest=root/'dist'/'1.5.0-controls'
                     dest.mkdir(exist_ok=True)
-                    p.locator('#aiPicker' if name in ['picker','features'] else '#aiComposer').screenshot(path=dest/(name+'.png'))
+                    p.locator('#aiDrawer' if name in ['picker','features','effort'] else '#aiComposer').screenshot(path=dest/(name+'.png'))
             click('AI 助手')
             p.evaluate("document.documentElement.dataset.theme='dark'")
             snap('dark')
+            def anchored(trigger):
+                expect(p.locator('#aiPicker')).to_be_visible()
+                expect(p.locator(trigger)).to_have_attribute('aria-expanded','true')
+                box=p.locator('#aiPicker').bounding_box()
+                drawer=p.locator('#aiDrawer').bounding_box()
+                assert not p.locator('#aiPicker').evaluate('e=>e.matches(":modal")')
+                assert box['x']>=drawer['x'] and box['x']+box['width']<=drawer['x']+drawer['width']
+                assert 0<=p.locator(trigger).bounding_box()['y']-box['y']-box['height']<=10 and box['y']>=0,box
+            p.locator('#aiInput').fill('草稿')
+            for trigger in ['#aiFeatures','#aiEffort','#aiModel']:
+                p.locator(trigger).click()
+                anchored(trigger)
+            p.keyboard.press('Escape')
+            expect(p.locator('#aiDrawer')).to_be_visible()
+            expect(p.locator('#aiPicker')).to_be_hidden()
+            p.locator('#aiEffort').click()
+            snap('effort')
+            p.locator('#aiEffort').click()
+            expect(p.locator('#aiPicker')).to_be_hidden()
+            p.locator('#aiFeatures').click()
+            p.locator('#aiFeed').click()
+            expect(p.locator('#aiPicker')).to_be_hidden()
+            expect(p.locator('#aiInput')).to_have_value('草稿')
             p.locator('#aiModel').click()
             expect(p.locator('.aiModels button')).to_have_count(3)
             snap('picker')
@@ -80,6 +111,7 @@ with tempfile.TemporaryDirectory() as tmp:
             p.evaluate("document.documentElement.dataset.theme='light'")
             snap('mobile')
             p.locator('#aiModel').click()
+            anchored('#aiModel')
             p.locator('#aiPicker input').fill('custom-manual')
             p.keyboard.press('Enter')
             expect(p.locator('#aiModel')).to_have_text('custom-manual')
@@ -87,6 +119,48 @@ with tempfile.TemporaryDirectory() as tmp:
             expect(p.locator('#aiPicker')).to_contain_text('未确认')
             p.keyboard.press('Escape')
             assert p.locator('#aiDrawer').evaluate('e=>e.scrollWidth<=e.clientWidth')
+            click('关闭 AI 侧栏')
+            p.set_viewport_size(dict(width=1320,height=840))
+            click('连接 AI')
+            click('添加供应商')
+            p.locator('#providerName').fill('第二接口')
+            p.locator('#serviceUrl').fill('https://alt.invalid/v1')
+            p.locator('#keyInput').fill('alt-secret')
+            p.locator('#modelId').fill('deepseek-flash')
+            p.on('dialog',lambda d:d.accept())
+            click('验证并保存')
+            expect(p.locator('.providerRow')).to_contain_text('第二接口')
+            other=next(iter(engine.profiles))
+            assert engine.current['key']=='mock-secret'
+            assert 'alt-secret' not in str(engine.public())+p.content()+engine.ENV.read_text()
+            os.environ.pop('PYTHON_DOTENV_DISABLED',None)
+            assert engine.read_saved()['profiles'][other]['key']=='alt-secret'
+            os.environ['PYTHON_DOTENV_DISABLED']='1'
+            click('首页')
+            click('AI 助手')
+            p.locator('#aiInput').fill('先问默认模型')
+            p.keyboard.press('Enter')
+            expect(p.locator('#aiFeed')).to_contain_text('普通回答')
+            p.locator('#aiModel').click()
+            p.select_option('#aiProvider',other)
+            expect(p.locator('.aiModels')).to_contain_text('alt-model')
+            snap('picker')
+            click('deepseek-flash')
+            expect(p.locator('#aiModel')).to_contain_text('第二接口')
+            p.locator('#aiInput').fill('再问第二接口')
+            p.keyboard.press('Enter')
+            expect(p.locator('#aiFeed')).to_contain_text('第二接口回答')
+            assert posts[-1][0]=='https://alt.invalid/v1/chat/completions'
+            assert '先问默认模型' not in str(posts[-1])
+            assert engine.current['url']==engine.DEFAULT
+            click('关闭 AI 侧栏')
+            click('连接 AI')
+            click('设为默认')
+            expect(p.locator('.connectionCard')).to_contain_text('alt.invalid')
+            assert engine.current['key']=='alt-secret'
+            click('移除')
+            expect(p.locator('.providerRow')).to_have_count(0)
+            assert not engine.profiles
             assert not errors,errors
             browser.close()
         for proto,host,model in [('responses','api.openai.com','gpt-5'),('messages','api.anthropic.com','claude-sonnet-4-6')]:

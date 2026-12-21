@@ -432,10 +432,15 @@ dialog{padding:20px 15px}
 
 
 .runEntry,.runSelect{display:flex;align-items:center;gap:12px;margin:0}
+@media(max-width:560px){
+ .runEntry:has(.runMemory){display:grid;grid-template-columns:auto 1fr auto;gap:4px 10px}
+ .runEntry:has(.runMemory)>.list{grid-column:2/-1}
+ .runMemory{grid-column:2;justify-self:end}
+}
 .runEntry+.runEntry{border-top:1px solid var(--line)}
 .runEntry>.list{flex:1;min-width:0;border:0;overflow-wrap:anywhere}
 .runEntry:has(:checked){background:#eff5ff}
-.runEntry>.danger,.runSelect{white-space:nowrap;flex:none}
+.runEntry>.runMemory,.runEntry>.danger,.runSelect{white-space:nowrap;flex:none}
 .runSelect{font-size:14px;cursor:pointer;gap:7px}
 .deleteConfirm{background:var(--red);border-color:var(--red);color:white}
 .deleteConfirm:hover{background:#b42332;color:white}

@@ -1,5 +1,5 @@
 """Cloud connections. Only offsets and labels from model output enter the parser."""
-import os,json,re,base64,time,threading,io
+import os,json,re,base64,time,threading,io,uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 import requests
@@ -60,7 +60,7 @@ def endpoint(raw,protocol):
     if not u.path and u.hostname!='api.deepseek.com':raw+='/v1'
     return raw if raw.endswith('/'+ROUTES[protocol]) else raw+'/'+ROUTES[protocol]
 
-def startup():
+def read_saved():
     # Restore only a connection saved by this installation, never inherited keys.
     if os.getenv('PYTHON_DOTENV_DISABLED','').lower() in ('1','true','yes','on'):return {}
     try:
@@ -68,10 +68,27 @@ def startup():
         if not value:return {}
         decoded=win32crypt.CryptUnprotectData(base64.b64decode(value,validate=True),None,None,None,1)[1]
         conf=json.loads(decoded)
-        return conf if isinstance(conf,dict) and conf.get('key') else {}
+        return conf if isinstance(conf,dict) else {}
     except Exception:return {}
 
+def startup():
+    conf=read_saved()
+    conf.pop('profiles',None)
+    return conf if conf.get('key') else {}
+
 current=startup()
+profiles=read_saved().get('profiles',{})
+
+def connection_for(profile_id):
+    if not profile_id:return current
+    conf=profiles.get(profile_id)
+    if not conf:raise CloudError('该连接已移除，请重新选择服务商')
+    return conf
+
+def profile_info(i,c):
+    return dict(id=i,name=c.get('name') or urlsplit(c['url']).hostname,model=c['model'],
+                protocol=c['protocol'],url=c['url'],vision=c.get('vision',False),remember=c.get('remember',True))
+
 condition='已配置' if current else '未连接'
 
 def assistant_profile(conf,model=None):
@@ -102,37 +119,49 @@ def assistant_profile(conf,model=None):
     return dict(model=model,vision=vision,efforts=efforts,search=search)
 
 def assistant_options(d):
-    active=current
+    active=connection_for(d.get('provider'))
     if not active:raise CloudError('请先连接 AI')
     return assistant_profile(active,d.get('model'))
 
 def public():
     with lock:
-        return dict(assistant=assistant_profile(current) if current else None,
+        return dict(profiles=[profile_info(i,c) for i,c in profiles.items()],assistant=assistant_profile(current) if current else None,
             model=current.get('model','deepseek-flash'),url=current.get('url',DEFAULT),
             protocol=current.get('protocol','chat'),configured=bool(current),status=condition,
             vision=current.get('vision',True),remember=current.get('remember',True))
 
-def save(conf):
-    global current,condition
-    stored=conf if conf.get('remember') else {}
+def save(conf,extras):
+    # Caller holds lock. Commit both sets of credentials in one DPAPI envelope.
+    global current,condition,profiles
+    stored=dict(conf) if conf.get('remember') else {}
+    remembered={i:c for i,c in extras.items() if c.get('remember')}
+    if remembered:stored['profiles']=remembered
     encrypted=win32crypt.CryptProtectData(json.dumps(stored).encode(),'Zhixu',None,None,None,1)
     token=base64.b64encode(encrypted).decode()
-    with lock:
-        set_key(str(ENV),'STUDY_AI_DPAPI',token)
-        current=conf
-        condition='已连接' if conf else '未连接'
+    set_key(str(ENV),'STUDY_AI_DPAPI',token)
+    if current is not conf:condition='已连接' if conf else '未连接'
+    current,profiles=conf,extras
 
 def configure(d):
     action=d.get('action')
-    if action=='disconnect':
-        save({})
+    provider=d.get('provider','')
+    if action in ('disconnect','remove','default'):
+        with lock:
+            if action=='disconnect':save({},profiles)
+            else:
+                if provider not in profiles:raise CloudError('未找到该连接')
+                extras=dict(profiles)
+                chosen=extras.pop(provider)
+                if action=='default':
+                    if current:extras[uuid.uuid4().hex]=current
+                    save(chosen,extras)
+                else:save(current,extras)
         return public()
+    old={} if provider=='new' else connection_for(provider)
     if action=='models':
         protocol=d.get('protocol','chat')
         url=endpoint(d.get('url',''),protocol)
         key=d.get('key','').strip()
-        old=current
         if not key and old.get('url')==url and old.get('protocol')==protocol:key=old['key']
         if not key or not re.fullmatch(r'[!-~]{1,4096}',key):raise CloudError('请先输入当前接口的 API Key')
         models_url=re.sub(r'/(?:chat/completions|messages|responses)$','/models',url)
@@ -158,14 +187,24 @@ def configure(d):
     model=d.get('model','').strip()
     if not model or len(model)>200:raise CloudError('请填写服务商提供的模型 ID')
     key=d.get('key','').strip()
-    old=current
     if not key and old.get('url')==url and old.get('protocol')==protocol:key=old['key']
     if not key or not re.fullmatch(r'[!-~]{1,4096}',key):raise CloudError('请输入当前接口的 API Key')
     candidate=dict(key=key,model=model,url=url,protocol=protocol,vision=bool(d.get('vision')),remember=bool(d.get('remember',True)))
+    if provider:
+        name=d.get('name','').strip() or urlsplit(url).hostname
+        if not name.isprintable() or len(name)>60:raise CloudError('连接名称请使用 1 至 60 个可见字符')
+        candidate['name']=name
+    assistant_profile(candidate)
     start=time.monotonic()
     result=ask(load_prompt('common/connection'),load_prompt('common/probe'),config=candidate,budget=1024)
     if result.get('ok') is not True:raise CloudError('服务可达，但未返回预期的 JSON，请检查模型和接口格式')
-    if action=='save':save(candidate)
+    if action=='save':
+        with lock:
+            if provider:
+                if provider!='new' and profiles.get(provider) is not old:raise CloudError('连接已变更，请刷新后重试')
+                idx=uuid.uuid4().hex if provider=='new' else provider
+                save(current,{**profiles,idx:candidate})
+            else:save(candidate,profiles)
     return dict(**public(),latency=round((time.monotonic()-start)*1000))
 
 def safe_detail(text,secret=''):
@@ -351,8 +390,9 @@ def tutor(question,message,turns,pictures=(),options=None):
     params={}
     sources=[]
     if options:
-        active=current
-        if not active or not isinstance(options,dict):raise CloudError('请重新打开 AI 助手')
+        if not isinstance(options,dict):raise CloudError('请重新打开 AI 助手')
+        active=connection_for(options.get('provider'))
+        if not active:raise CloudError('请重新打开 AI 助手')
         profile=assistant_profile(active,options.get('model'))
         effort=options.get('effort','')
         if effort!='' and effort not in profile['efforts']:raise CloudError('当前模型不支持此推理强度')
@@ -369,7 +409,7 @@ def tutor(question,message,turns,pictures=(),options=None):
                 sources=search_deepseek(active,message)
                 payload['搜索结果']=sources
                 task+='引用搜索结果时按顺序标注 [1]、[2] 等序号。'
-        if profile['model']!=active['model'] or effort or search:
+        if options.get('provider') or profile['model']!=active['model'] or effort or search:
             params['config']=dict(active,model=profile['model'],vision=profile['vision'],
                                  assistant_effort=effort,assistant_search=search)
             if effort and effort!='off':params['budget']=12288

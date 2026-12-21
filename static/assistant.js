@@ -110,7 +110,7 @@ async function sendChat(message,refresh=false){
  if(!chat||chat.pending||(!S.remote&&(message||refresh))||(!message&&!chat.scope.q)||
     (message&&chat.scope.q&&!chat.explanation))return
  chat.web=!!message&&!!chat.web
- const options={model:assistantChoice.profile.model,effort:assistantChoice.effort,web:chat.web}
+ const options={provider:assistantChoice.provider,model:assistantChoice.profile.model,effort:assistantChoice.effort,web:chat.web}
  chat.pending=true
  chat.refresh=refresh
  chat.error=''
@@ -121,9 +121,9 @@ async function sendChat(message,refresh=false){
  if(!aiForm.hidden&&!aiForm.classList.contains('chooseOnly'))aiInput.focus()
  try{
   // The context window limits what is sent, not what the reader can scroll back to.
-  const {answer,cached,stale,sources}=await api('ai-chat',{...chat.scope,message,refresh,options,turns:message?chat.turns.slice(-12).map(({question,answer})=>({question,answer})):[]})
+  const {answer,cached,stale,sources}=await api('ai-chat',{...chat.scope,message,refresh,options,turns:message?chat.turns.filter(t=>t.provider===options.provider).slice(-12).map(({question,answer})=>({question,answer})):[]})
   if(stale){chat.stale=true;return}
-  if(message){chat.turns.push({question:message,answer,sources});chat.web=false}
+  if(message){chat.turns.push({provider:options.provider,question:message,answer,sources});chat.web=false}
   else{
    Object.assign(chat,{explanation:answer,cached,stale:false,turns:[]})
    if(activeChat===chat)aiFeed.replaceChildren()
