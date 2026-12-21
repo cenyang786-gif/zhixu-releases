@@ -29,15 +29,18 @@ with tempfile.TemporaryDirectory() as folder:
             (1,'输入设备？\nA. 鼠标\nB. 屏幕\nC. 键盘','AC'),
             (2,'鼠标是输入设备。','正确'),
             (5,'举例','鼠标键盘'),
-            (5,'举例二','主机')]):
+            (5,'举例二','主机'),
+            (3,'软件设计分为______和______。','概要设计；详细设计'),
+            (3,'CPU 指的是______。','中央处理器'),
+            *((t,'文字题'+str(t),'示例') for t in (4,6,7,8,10,11))]):
             q=dict(type=app.TYPES[ty],body=body,answer=ans,num=str(n+1),file=f,page=1,
                    chapter='',topic='',analysis='',review=False,candidates=[],status='已确认',
                    source=dict(file=f,page=1,answer=ans,method='同题标注'))
             app.put(c,'questions',b=b,f=f,data=app.dump(q))
         def start(mode,count):
             return app.newrun(c,dict(b=b,mode=mode,minutes=30,count=count,shuffle_options=True))['r']
-        run=start('顺序全量',5)
-        exam=start('模拟考试',5)
+        run=start('顺序全量',13)
+        exam=start('模拟考试',13)
     server=app.open_server()
     threading.Thread(target=server.run,daemon=True).start()
     try:
@@ -141,10 +144,60 @@ with tempfile.TemporaryDirectory() as folder:
             press('Control+Enter')
             correct()
             expect(mic).to_have_count(0)
+            p.evaluate("delete window.chrome.webview")
+            p.evaluate("move('read',5)")
+            pos(5)
+            blanks=p.locator('.blank')
+            expect(blanks).to_have_count(2)
+            expect(p.locator('.voiceTarget')).to_have_text('第 1 空')
+            assert p.locator('.voiceTarget').evaluate("el=>parseFloat(getComputedStyle(el).fontSize)<=16")
+            mic.click()
+            p.evaluate("window.old=rec;rec.emit('概要设计')")
+            press('Enter')
+            expect(blanks.last).to_be_focused()
+            expect(p.locator('.voiceTarget')).to_have_text('第 2 空')
+            p.evaluate("old.emit('过期')")
+            expect(blanks.last).to_have_value('')
+            blanks.last.fill('详细')
+            mic.click()
+            p.evaluate("rec.emit('设计')")
+            mic.click()
+            expect(blanks.last).to_have_value('详细设计')
+            blanks.first.click()
+            expect(p.locator('.voiceTarget')).to_have_text('第 1 空')
+            blanks.first.select_text()
+            mic.click()
+            p.evaluate("window.old=rec;rec.emit('概要设计')")
+            blanks.last.focus()
+            assert p.evaluate('old.aborted')
+            expect(blanks.first).to_have_value('概要设计')
+            press('Enter')
+            correct()
+            expect(mic).to_have_count(0)
+            retry()
+            expect(mic).to_be_visible()
+            expect(blanks.last).to_have_value('详细设计')
+            p.evaluate("move('read',6)")
+            expect(blanks).to_have_count(1)
+            mic.click()
+            p.evaluate("rec.emit('中央处理器')")
+            expect(blanks.first).to_have_value('中央处理器')
+            for n in range(7,13):
+                p.evaluate("n=>move('read',n)",n)
+                pos(n)
+                mic.click()
+                p.evaluate("rec.emit('正文')")
+                expect(field).to_have_value('正文')
             visit(exam)
             ns=p.evaluate('current.nav.length')
             with app.db() as c:
                 targets=[n for n,raw in c.execute('select i.n,q.data from items i join questions q on q.id=i.q where i.r=? order by i.n',(exam,)) if app.load(raw)['type'] in app.TYPES[:3]]
+                blank_n=next(n for n,raw in c.execute('select i.n,q.data from items i join questions q on q.id=i.q where i.r=?',(exam,)) if app.load(raw)['type']==app.TYPES[3])
+            p.evaluate("n=>move('read',n)",blank_n)
+            mic.click()
+            p.evaluate("rec.emit('考试听写')")
+            expect(blanks.first).to_have_value('考试听写')
+            expect(p.locator('.feedback')).to_have_count(0)
             for n in targets:
                 p.evaluate("n=>move('read',n)",n)
                 p.locator('.option').first.dblclick()
@@ -157,7 +210,7 @@ with tempfile.TemporaryDirectory() as folder:
                     assert app.load(draft) and not result
             assert targets and not errors,(targets,errors)
             browser.close()
-        print('PASS double click, shuffled keys, focus, multi, exam, retry, simulated dictation, native shortcut guards')
+        print('PASS double click, shuffled keys, focus, multi, exam, retry, simulated dictation across blanks and all text types, native shortcut guards')
     finally:
         server.close()
         logging.shutdown()

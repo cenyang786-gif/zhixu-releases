@@ -136,7 +136,7 @@ async function move(op,n,{type,focus=true}={}){
    draw(data)
    if(n!=null||op==='memory-type'||op==='end-practice'||op==='resume-practice')window.scrollTo(0,0)
    if(focus&&!memory&&(op==='reset-item'||op==='read'&&n!=null))focusAnswer(missed)
-   if(op==='submit')showVerdictFlash()
+   if(op==='submit')animateVerdict()
   }
  }finally{
   busy=false;clearTimeout(wait)
@@ -164,16 +164,15 @@ function questionNav(n,total,lastAction){
  return '<div class="questionNav" role="group" aria-label="切换题目">'+prev+
   '<span aria-live="polite">第 <b>'+(n+1)+'</b> / '+total+' 题</span>'+next+'</div>'
 }
-function inputArea(q,v,locked,exam){
+function inputArea(q,v,locked){
  const ty=S.types.indexOf(q.type)
  if(ty<=2&&(ty==2||q.options.length)){
   const choices=ty==2?[['正确','正确'],['错误','错误']]:q.display_options||q.options
-  const hint=locked?'':'<div class="pickHint">'+esc(pickHint(q,exam))+'</div>'
-  return hint+choices.map(([a,t],i)=>'<label class="option"><input name="pick" data-letter="'+(q.display_options?q.options[i][0]:a)+'" type="'+(ty==1?'checkbox':'radio')+'" value="'+a+'" '+(String(v).includes(a)?'checked':'')+'><span>'+esc(t)+'</span></label>').join('')
+  return choices.map(([a,t],i)=>'<label class="option"><input name="pick" data-letter="'+(q.display_options?q.options[i][0]:a)+'" type="'+(ty==1?'checkbox':'radio')+'" value="'+a+'" '+(String(v).includes(a)?'checked':'')+'><span>'+esc(t)+'</span></label>').join('')
  }
- if(ty==3)return Array.from({length:q.blanks},(_,i)=>'<input class="blank" value="'+esc(v?.[i])+'" placeholder="第 '+(i+1)+' 空">').join('')
+ if(ty==3)return (locked?'':voiceToolbar())+Array.from({length:q.blanks},(_,i)=>'<input class="blank" value="'+esc(v?.[i])+'" placeholder="第 '+(i+1)+' 空">').join('')
  if(ty==9)return board(locked)
- return (ty===5&&!locked?voiceToolbar():'')+'<textarea spellcheck="false" id="long" class="'+(ty==10?'code':'')+'" rows="'+(ty>=6?12:6)+'" placeholder="'+(ty==10?'在这里输入代码，按 Tab 缩进':'请填写你的答案')+'"></textarea>'
+ return (locked?'':voiceToolbar())+'<textarea spellcheck="false" id="long" class="'+(ty==10?'code':'')+'" rows="'+(ty>=6?12:6)+'" placeholder="'+(ty==10?'在这里输入代码，按 Tab 缩进':'请填写你的答案')+'"></textarea>'
 }
 function confirmPick(){
  if(!current.run.deadline)return move('submit')
@@ -409,7 +408,6 @@ function drawMemory({run,q,nav,ref},scrollTop){
  followNumber(scrollTop)
 }
 function draw(data){
- dismissFlash()
  stopDictation()
  const scrollTop=current?.run.id===data.run.id?$('.navigator .numbers')?.scrollTop:0
  const before=question(data.q.id)
@@ -435,7 +433,7 @@ function draw(data){
  '<div class="stem">'+esc(q.options.length&&S.types.indexOf(q.type)<2?q.stem:q.body)+'</div>'+
  (!live?'<div id="masteryStatus">'+masteryStatus(q)+'</div>':'')+
  (q.image?'<img class="original" src="'+q.image+'">':'')+
- '<fieldset '+(result||run.done?'disabled':'')+' id="answers">'+inputArea(q,value,!!result||!!run.done,exam)+'</fieldset>'+
+ '<fieldset '+(result||run.done?'disabled':'')+' id="answers">'+inputArea(q,value,!!result||!!run.done)+'</fieldset>'+
  '<div class="row between wrap space answerActions">'+(live?tiny('考试中 · 作答自动保存'):'<div class="row wrap">'+layoutTool('source',link('查看原文','viewStem()','file-search'))+layoutTool('edit',link('修改答案','openAnswerEditor()','pencil'))+layoutTool('options',optionLink(q))+layoutTool('review',reviewStatus(q))+'</div>')+
  '<div class="row wrap">'+layoutTool('reveal',!exam&&!run.done&&!result?(!ref?button('查看答案',"move('reveal')",'eye'):button('隐藏答案',"move('hide')",'eye-off')):'')+layoutTool('submit',!exam&&!run.done&&!result?primary('提交答案',"move('submit')",'check'):!exam&&result?button('重做本题',"move('reset-item')",'rotate-ccw'):'')+'</div></div>'+
  '<div class="actionSlot" data-slot="2"></div><span id="wait"></span>'+(ref?feedback(ref,result):'')+'<div class="actionSlot" data-slot="3"></div>'+

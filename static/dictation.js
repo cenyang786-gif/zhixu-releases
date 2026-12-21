@@ -10,23 +10,42 @@ function stopDictation(){
  activeDictation?.cancel()
 }
 function bindDictation(){
- const btn=$('#voiceButton'),text=$('#long'),hint=$('#voiceHint')
+ const btn=$('#voiceButton'),hint=$('#voiceHint')
+ const fields=[...$$('#answers .blank,#answers textarea')]
+ let target=fields.find(field=>!field.value.trim())||fields[0]
+ if(!target)return
  const idle=hint.textContent
+ const label=document.createElement('span')
+ if(fields.length>1){
+  label.className='voiceTarget'
+  btn.after(label)
+ }
+ function selectTarget(field){
+  if(target!==field){
+   stopDictation()
+   hint.textContent=idle
+  }
+  target=field
+  label.textContent='第 '+(fields.indexOf(field)+1)+' 空'
+ }
+ selectTarget(target)
  const fallback=/Windows/.test(navigator.userAgent)?'请在答题框内按 Win + H 听写':'请使用系统输入法的语音功能'
  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition
  btn.onmousedown=e=>e.preventDefault()
  btn.onclick=async()=>{
+  const text=target
   if(busy||!text.isConnected||text.matches(':disabled'))return
   if(activeDictation){
    activeDictation.finish()
    return
   }
   text.focus({preventScroll:true})
+  if(text.getBoundingClientRect().bottom>innerHeight)text.scrollIntoView({block:'nearest'})
   if(window.chrome?.webview){
    btn.disabled=true
    try{
     const result=await api('voice-typing')
-    hint.textContent=result.opened?'在系统面板点麦克风停止 · 未打开可按 Win + H':fallback
+    if(target===text)hint.textContent=result.opened?'在系统面板点麦克风停止 · 未打开可按 Win + H':fallback
    }catch{hint.textContent=fallback}
    finally{btn.disabled=false}
    return
@@ -83,8 +102,11 @@ function bindDictation(){
    recognition.start()
   }catch{reset(fallback)}
  }
- text.onblur=e=>{if(e.relatedTarget!==btn)stopDictation()}
- btn.onblur=e=>{if(e.relatedTarget!==text&&!btn.disabled)stopDictation()}
+ for(const field of fields){
+  field.addEventListener('focus',()=>selectTarget(field))
+  field.addEventListener('blur',e=>{if(e.relatedTarget!==btn)stopDictation()})
+ }
+ btn.onblur=e=>{if(e.relatedTarget!==target&&!btn.disabled)stopDictation()}
 }
 window.addEventListener('hashchange',stopDictation)
 window.addEventListener('pagehide',stopDictation)

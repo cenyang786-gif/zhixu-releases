@@ -1052,7 +1052,7 @@ def save_practice_layout(c,layout):
 SHORTCUTS={
     'prev':('上一题','ArrowLeft'),'next':('下一题','ArrowRight'),
     'up':('答题卡上一行','ArrowUp'),'down':('答题卡下一行','ArrowDown'),
-    'submit':('提交 / 继续','Enter'),'text':('简答题提交','Ctrl+Enter'),
+    'submit':('提交 / 继续','Enter'),'text':('文字题提交','Ctrl+Enter'),
     'reveal':('显示 / 隐藏答案','V'),'retry':('重做本题','R'),
     'pickPrev':('定位上一选项','Shift+ArrowUp'),'pickNext':('定位下一选项','Shift+ArrowDown'),
     'fav':('收藏','S'),'focus':('标记不会','J'),'master':('标记已掌握','M'),

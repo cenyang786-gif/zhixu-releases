@@ -100,23 +100,26 @@ function pickHint(q,exam){
 function refreshKeyHints(){
  if(route!=='practice'||!current)return
  const {q,run,result}=current
- if($('.pickHint'))$('.pickHint').textContent=pickHint(q,run.deadline)
  if($('#practiceHints'))$('#practiceHints').innerHTML=practiceKeys(run,q,result)
  if($('#memoryHints'))$('#memoryHints').textContent='蓝底已看 · '+practiceKeyHint('prev')+' / '+practiceKeyHint('next')+' 切题 · '+practiceKeyHint('reveal')+' 显隐答案'
 }
 function practiceKeys(run,q,result){
+ let choiceHint=''
  const keys=[['prev','next','up','down'].map(practiceKeyHint).join(' / ')+' 切题']
  if(!run.done){
   if(result)keys.unshift(practiceKeyHint('submit')+' 下一题',practiceKeyHint('retry')+' 重做')
   else{
    const ty=S.types.indexOf(q.type)
-   if(ty===2||(ty<2&&q.options.length))keys.unshift(practiceKeyHint('pickPrev')+' / '+practiceKeyHint('pickNext')+' 定位选项','空格选择')
+   if(ty===2||(ty<2&&q.options.length)){
+    choiceHint='<div class="pickHint">'+esc(pickHint(q,run.deadline))+'</div>'
+    keys.unshift(practiceKeyHint('pickPrev')+' / '+practiceKeyHint('pickNext')+' 定位选项','空格选择')
+   }
    else if(ty===3)keys.unshift(run.deadline?'Enter 下一空 / 下一题':'Enter 下一空 / 提交')
    else if(!run.deadline&&ty!==9)keys.unshift(practiceKeyHint('text')+' 提交')
    if(!run.deadline)keys.push(practiceKeyHint('reveal')+' 查看/隐藏答案')
   }
  }
- return tiny('快捷键：'+esc(keys.join(' · ')))
+ return choiceHint+tiny('快捷键：'+esc(keys.join(' · ')))
 }
 function moveByKey(action,n,total){
  const jump=index=>move('read',index,{focus:false})
@@ -151,7 +154,6 @@ window.addEventListener('keydown',e=>{
   }
   return
  }
- if(key==='Escape'&&$('#answerFlash')){dismissFlash();return}
  if(el?.closest('button,a')&&(key==='Enter'||key===' '))return
  if(navKey){e.preventDefault();return moveByKey(action,n,total)}
  // Disable native radio traversal even after the navigation arrows are remapped.
