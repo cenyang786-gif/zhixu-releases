@@ -122,6 +122,7 @@ async function move(op,n,{type,focus=true}={}){
  const missed=op==='reset-item'?current.result?.checks?.findIndex(ok=>!ok):-1
  const value=memory||op==='reset-item'?undefined:readValue()
  if(op=='finish'&&!confirm('确认交卷？提交后将无法继续修改。'))return
+ stopDictation()
  if(!current.result&&op!='submit'&&op!='end-practice')cache()
  busy=true
  $('#work').inert=true
@@ -163,15 +164,49 @@ function questionNav(n,total,lastAction){
  return '<div class="questionNav" role="group" aria-label="切换题目">'+prev+
   '<span aria-live="polite">第 <b>'+(n+1)+'</b> / '+total+' 题</span>'+next+'</div>'
 }
-function inputArea(q,v,locked){
+function inputArea(q,v,locked,exam){
  const ty=S.types.indexOf(q.type)
  if(ty<=2&&(ty==2||q.options.length)){
   const choices=ty==2?[['正确','正确'],['错误','错误']]:q.display_options||q.options
-  return choices.map(([a,t],i)=>'<label class="option"><input name="pick" data-letter="'+(q.display_options?q.options[i][0]:a)+'" type="'+(ty==1?'checkbox':'radio')+'" value="'+a+'" '+(String(v).includes(a)?'checked':'')+'><span>'+esc(t)+'</span></label>').join('')
+  const keys=ty===2?'1 / T 正确，2 / F 错误':'按 '+esc(q.options.map(o=>o[0]).join(' / '))+' 或 1–'+choices.length+(ty===1?' 多选，再按取消':' 选答')
+  const hint=locked?'':'<div class="pickHint">'+keys+' · '+(exam?'双击或 Enter 保存本题，单独交卷':ty===1?'双击最后一项或按 Enter 提交':'双击选项或按 Enter 提交')+'</div>'
+  return hint+choices.map(([a,t],i)=>'<label class="option"><input name="pick" data-letter="'+(q.display_options?q.options[i][0]:a)+'" type="'+(ty==1?'checkbox':'radio')+'" value="'+a+'" '+(String(v).includes(a)?'checked':'')+'><span>'+esc(t)+'</span></label>').join('')
  }
  if(ty==3)return Array.from({length:q.blanks},(_,i)=>'<input class="blank" value="'+esc(v?.[i])+'" placeholder="第 '+(i+1)+' 空">').join('')
  if(ty==9)return board(locked)
- return '<textarea spellcheck="false" id="long" class="'+(ty==10?'code':'')+'" rows="'+(ty>=6?12:6)+'" placeholder="'+(ty==10?'在这里输入代码，按 Tab 缩进':'请填写你的答案')+'"></textarea>'
+ return (ty===5&&!locked?voiceToolbar():'')+'<textarea spellcheck="false" id="long" class="'+(ty==10?'code':'')+'" rows="'+(ty>=6?12:6)+'" placeholder="'+(ty==10?'在这里输入代码，按 Tab 缩进':'请填写你的答案')+'"></textarea>'
+}
+function confirmPick(){
+ if(!current.run.deadline)return move('submit')
+ // Exams save this answer but never trigger early grading or hand-in.
+ if(current.run.pos+1<current.nav.length)return move('read',current.run.pos+1)
+ clearTimeout(autoSave)
+ cache()
+ const snapshot=current
+ saving.then(()=>{if(current===snapshot)say('本题已保存，检查后请点击交卷')},()=>{})
+}
+function doubleClickPick(e){
+ const pick=e.target.closest('.option')?.querySelector('input[name=pick]')
+ if(!pick||pick.matches(':disabled')||e.button!==0||busy||current.result||current.run.done)return
+ // Both native clicks have already run. Include this checkbox even if it
+ // started unchecked, preserving all other selections and original keys.
+ pick.checked=true
+ changed()
+ confirmPick()
+}
+function practiceKeys(run,q,result){
+ const keys=['← / → / ↑ / ↓ 切题']
+ if(!run.done){
+  if(result)keys.unshift('Enter 下一题')
+  else{
+   const ty=S.types.indexOf(q.type)
+   if(ty===2||(ty<2&&q.options.length))keys.unshift('Shift + ↑ / ↓ 定位选项','空格选择')
+   else if(ty===3)keys.unshift(run.deadline?'Enter 下一空 / 下一题':'Enter 下一空 / 提交')
+   else if(!run.deadline&&ty!==9)keys.unshift('Ctrl + Enter 提交')
+   if(!run.deadline)keys.push('V 查看/隐藏答案')
+  }
+ }
+ return tiny('快捷键：'+keys.join(' · '))
 }
 function optionSwitch(run,q){
  if(run.done||run.deadline||!S.types.slice(0,2).includes(q.type))return ''
@@ -388,6 +423,7 @@ function drawMemory({run,q,nav,ref},scrollTop){
  followNumber(scrollTop)
 }
 function draw(data){
+ stopDictation()
  const scrollTop=current?.run.id===data.run.id?$('.navigator .numbers')?.scrollTop:0
  const before=question(data.q.id)
  if(before&&(before.master!==data.q.master||before.wrong!==data.q.wrong)){
@@ -412,12 +448,12 @@ function draw(data){
  '<div class="stem">'+esc(q.options.length&&S.types.indexOf(q.type)<2?q.stem:q.body)+'</div>'+
  (!live?'<div id="masteryStatus">'+masteryStatus(q)+'</div>':'')+
  (q.image?'<img class="original" src="'+q.image+'">':'')+
- '<fieldset '+(result||run.done?'disabled':'')+' id="answers">'+inputArea(q,value,!!result||!!run.done)+'</fieldset>'+
+ '<fieldset '+(result||run.done?'disabled':'')+' id="answers">'+inputArea(q,value,!!result||!!run.done,exam)+'</fieldset>'+
  '<div class="row between wrap space answerActions">'+(live?tiny('考试中 · 作答自动保存'):'<div class="row wrap">'+layoutTool('source',link('查看原文','viewStem()','file-search'))+layoutTool('edit',link('修改答案','openAnswerEditor()','pencil'))+layoutTool('options',optionLink(q))+layoutTool('review',reviewStatus(q))+'</div>')+
  '<div class="row wrap">'+layoutTool('reveal',!exam&&!run.done&&!result?(!ref?button('查看答案',"move('reveal')",'eye'):button('隐藏答案',"move('hide')",'eye-off')):'')+layoutTool('submit',!exam&&!run.done&&!result?primary('提交答案',"move('submit')",'check'):!exam&&result?button('重做本题',"move('reset-item')",'rotate-ccw'):'')+'</div></div>'+
  '<div class="actionSlot" data-slot="2"></div><span id="wait"></span>'+(ref?feedback(ref,result):'')+'<div class="actionSlot" data-slot="3"></div>'+
  (!live?tiny(esc(file(q.file).name)+' · 第 '+q.page+' 页 · 原题号 '+esc(q.num||'未编号')):'')+
- (run.done?tiny('快捷键：← / → / ↑ / ↓ 切题'):tiny('快捷键：'+(S.types.indexOf(q.type)==2?'1/T 正确 · 2/F 错误 · ':S.types.indexOf(q.type)<2&&q.options.length?'A–D / 1–4 选答案 · ':S.types.indexOf(q.type)==3?'Enter 下一空/提交 · ':'Ctrl+Enter 提交 · ')+(S.types.indexOf(q.type)<3?'Enter 提交/下一题 · ':'')+'← / → / ↑ / ↓ 切题'+(!exam?' · V 查看/隐藏答案':'')))+
+ practiceKeys(run,q,result)+
  '</section><section class="navigator"><div class="row between"><h2>答题卡</h2>'+(live?'<b id="clock"></b>':tag(ended?'本轮结束':run.done?'本轮完成':'进行中','blue'))+'</div><p id="count">已答 '+done+' / '+total+' · 剩余 '+(total-done)+'</p>'+progress(done,total)+optionSwitch(run,q)+
  (!exam&&!run.done&&total>1?'<div class="orderTools">'+button('打乱题序',"reorderRun('shuffle')",'shuffle')+button('恢复题序',"reorderRun('sequence')",'list-ordered')+button('错题优先',"reorderRun('wrong')",'flame')+button('未做优先',"reorderRun('unanswered')",'circle-dashed')+'</div>':'')+
  '<div class="numbers">'+nav.map(i=>'<button class="'+((live?i.filled:i.answered)?'filled ':'')+(i.seen?'seen ':'')+(i.marked?'marked ':'')+(n==i.n?'here':'')+'" onclick="move(\'read\','+i.n+')">'+(i.n+1)+'</button>').join('')+'</div>'+tiny('蓝底已答 · 圆点已看 · 方向键可上下左右跳题'+(exam?' · 橙色待检查':''))+
@@ -429,6 +465,8 @@ function draw(data){
  if($('#long'))$('#long').value=value??''
  if($('#long')?.classList.contains('code'))$('#long').onkeydown=e=>{if(e.key=='Tab'){e.preventDefault();e.target.setRangeText('    ',e.target.selectionStart,e.target.selectionEnd,'end');changed()}}
  $('#answers').oninput=changed
+ $('#answers').ondblclick=doubleClickPick
+ if($('#voiceButton'))bindDictation()
  if(live){
   const end=Date.now()+(run.deadline-data.now)*1000
   function tick(){const s=Math.max(0,Math.ceil((end-Date.now())/1000));if($('#clock'))$('#clock').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
@@ -606,6 +644,7 @@ window.addEventListener('keydown',e=>{
  const el=document.activeElement
  const inText=el&&(el.tagName=='TEXTAREA'||el.tagName=='SELECT'||el.isContentEditable||(el.tagName=='INPUT'&&!['radio','checkbox','button','submit'].includes(el.type)))
  const {run,q,nav,result,ref}=current,n=run.pos,total=nav.length,exam=!!run.deadline,ty=S.types.indexOf(q.type)
+ if(e.repeat&&e.key==='Enter'&&(!inText||e.ctrlKey||el.classList.contains('blank'))){e.preventDefault();return}
  if(inText){
   if(el.classList.contains('blank')&&e.key=='Enter'&&!e.shiftKey&&!e.ctrlKey){
    e.preventDefault()
@@ -619,7 +658,14 @@ window.addEventListener('keydown',e=>{
   return
  }
  if(e.ctrlKey)return
- if(el?.matches('[data-mark],.questionNav button,.actionSlot button,.layoutButton,.typePill,.copyAnswer')&&(e.key==='Enter'||e.key===' '))return
+ if(el?.matches('[data-mark],.questionNav button,.actionSlot button,.layoutButton,.typePill,.copyAnswer,#voiceButton')&&(e.key==='Enter'||e.key===' '))return
+ const picks=$$('#answers:not(:disabled) input[name=pick]')
+ if(picks.length&&e.shiftKey&&['ArrowUp','ArrowDown'].includes(e.key)){
+  e.preventDefault()
+  const i=picks.indexOf(el),step=e.key==='ArrowUp'?-1:1
+  picks[i<0?(step>0?0:picks.length-1):(i+step+picks.length)%picks.length].focus()
+  return
+ }
  if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))e.preventDefault()
  // Arrow navigation must be able to pass through text questions without
  // turning the next arrow into a caret movement.
@@ -643,6 +689,11 @@ window.addEventListener('keydown',e=>{
  if(run.done)return
  if(e.key=='Enter'){
   e.preventDefault()
+  if(picks.length&&!result){
+   if(readValue())return confirmPick()
+   picks[0].focus()
+   return say('请先选择答案')
+  }
   if(!exam&&!result){
    const v=readValue(),has=Array.isArray(v)?v.some(Boolean):!!v
    if(has)return move('submit')
@@ -652,7 +703,6 @@ window.addEventListener('keydown',e=>{
  if((e.key=='v'||e.key=='V')&&!exam&&!result){e.preventDefault();return move(ref?'hide':'reveal')}
  if(e.key=='Escape'&&!exam&&!result&&ref){e.preventDefault();return move('hide')}
  if(result||(exam&&run.done))return
- const picks=$$('input[name="pick"]')
  if(!picks.length)return
  let target=null
  if(ty==2){
@@ -664,6 +714,9 @@ window.addEventListener('keydown',e=>{
  }
  if(target){
   e.preventDefault()
+  if(e.repeat)return
+  target.focus({preventScroll:true})
+  target.closest('.option').scrollIntoView({block:'nearest'})
   target.checked=ty==1?!target.checked:true
   changed()
  }

@@ -1046,9 +1046,34 @@ def save_practice_layout(c,layout):
         c.execute('insert or replace into practice_layout(id,layout) values(1,?)',(dump(layout),))
     return dict(layout=layout)
 
+def start_voice_typing():
+    """Open the Windows dictation panel only in the foreground desktop host."""
+    if os.name!='nt' or os.getenv('STUDY_WINDOW')!='1':return False
+    import ctypes as ct
+    import win32api,win32gui,win32process,win32con as vk
+    # The INPUT union must be aligned and large enough for MOUSEINPUT.
+    class Keyboard(ct.Structure):
+        _fields_=[('key',ct.c_ushort),('scan',ct.c_ushort),('flags',ct.c_uint),
+                  ('time',ct.c_uint),('extra',ct.c_size_t)]
+    class Payload(ct.Union):
+        _fields_=[('keyboard',Keyboard),('mouse',ct.c_char*(32 if ct.sizeof(ct.c_void_p)==8 else 24))]
+    class Input(ct.Structure):
+        _fields_=[('kind',ct.c_uint),('data',Payload)]
+    def press(key,flags=0):return Input(1,Payload(keyboard=Keyboard(key,0,flags)))
+    keys=(Input*4)(press(vk.VK_LWIN),press(ord('H')),
+                   press(ord('H'),vk.KEYEVENTF_KEYUP),press(vk.VK_LWIN,vk.KEYEVENTF_KEYUP))
+    mods=(vk.VK_CONTROL,vk.VK_MENU,vk.VK_SHIFT,vk.VK_LWIN,vk.VK_RWIN,ord('H'))
+    if any(win32api.GetAsyncKeyState(key)&0x8000 for key in mods):return False
+    hwnd=win32gui.GetForegroundWindow()
+    if not hwnd or win32process.GetWindowThreadProcessId(hwnd)[1]!=os.getppid():return False
+    return ct.windll.user32.SendInput(len(keys),keys,ct.sizeof(Input))==len(keys)
+
 @app.post('/api/<op>')
 def api(op):
     d=request.get_json()
+    if op=='voice-typing':
+        if request.headers.get('Sec-Fetch-Site')!='same-origin':abort(403)
+        return dict(opened=start_voice_typing())
     if op=='support-event':
         kind=d.get('kind')
         check(kind in ('script-error','request-failed'))

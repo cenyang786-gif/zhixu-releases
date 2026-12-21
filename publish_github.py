@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后按提示重启，未显示重启按钮的旧版请退出再打开。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n- 点击「重做本题」后，可直接修改上次的文字、填空、勾选或画图。当前选项顺序保持不变。\n- 填空题优先定位到空白或答错的位置。原作答仍保留在学习记录中，再次提交后重新批改。\n- 重置本轮进度和模拟考试交卷规则不变。'
+    notes+='\n\n- 单选和判断题双击选项即可提交。多选题先勾选其他项，再双击最后一项。模拟考试只保存作答，仍需单独交卷。\n- 按屏幕上的字母或数字选答，判断题也可按 T 或 F。Shift + ↑ / ↓ 定位选项，空格选择，Enter 提交，再按 Enter 进入下一题。\n- 简答题新增语音输入，可在光标处听写，核对后再提交。桌面版使用 Windows 在线语音输入，需要麦克风和网络，也可按 Win + H。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes
