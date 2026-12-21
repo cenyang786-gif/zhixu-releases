@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后按提示重启，未显示重启按钮的旧版请退出再打开。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n- 新增「AI 助手」，从导航栏打开即可自由提问。练习提交或查看答案后、背题时及模拟考试交卷后，可在答案区点「AI 解题」查看解题思路、选项分析并继续追问。\n- 首次解析保存在本机，可离线查看。修改题目或答案后会提示重新解析，打乱选项时同步调整标注。追问仅在本次会话中保留。\n- 首次解析、重新解析和追问会将相关题目、参考答案、已提交的作答及相关图片（开启图片识别时）发给自己连接的模型，可能产生费用。AI 解析不会改动题库答案或分数。'
+    notes+='\n\n- 「AI 助手」与「AI 解题」在输入框左下角显示当前模型，与「连接 AI」中验证保存的接口同步。悬停可看完整模型名，断开连接后隐藏。\n- Enter 发送、Shift + Enter 换行仍然可用，提示移至发送按钮。切换模型后，本地已有的解析仍保留，点击「重新解析」可使用新模型生成解析，可能产生费用。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes

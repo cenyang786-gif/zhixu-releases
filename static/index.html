@@ -19,11 +19,15 @@
  <div id="aiStatus" role="status"></div>
  <form id="aiComposer">
   <textarea id="aiInput" rows="3" maxlength="4000" aria-label="输入问题" autofocus></textarea>
-  <div class="row between"><small>Enter 发送 · Shift + Enter 换行</small>
-   <button class="primary" disabled><i data-lucide="send" width="16" height="16"></i>发送</button>
+  <div class="row between">
+   <div id="aiModel" role="status" hidden>
+    <i data-lucide="box" width="16" height="16" aria-hidden="true"></i>
+    <bdi></bdi>
+   </div>
+   <button class="primary" type="submit" title="Enter 发送 · Shift + Enter 换行" aria-keyshortcuts="Enter" disabled><i data-lucide="send" width="16" height="16"></i>发送</button>
   </div>
  </form>
- <small id="aiModel"></small>
+ <small id="aiNotice"></small>
 </dialog>
 <script src="/static/assistant.js"></script>
 <script src="/static/subjects.js"></script><script src="/static/recycle.js"></script><script src="/static/practice-layout.js"></script><script src="/static/shortcuts.js"></script><script src="/static/verdict.js"></script><script>init()</script></body></html>

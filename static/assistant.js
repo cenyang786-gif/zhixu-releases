@@ -71,7 +71,13 @@ function updateComposer(){
  $('#aiSource').textContent=chat.stale?'原解析已过期':chat.cached?'本地解析':'已保存到本地'
  aiRefresh.disabled=!!chat.pending||!S.remote
  aiForm.hidden=!S.remote||!!chat.stale||(!!chat.scope.q&&!chat.explanation)
- $('#aiModel').textContent=[S.remote?S.connection.model:'',chat.scope.q?'切题后清除追问':'','AI 回答仅供参考'].filter(Boolean).join(' · ')
+ // The next request uses the saved connection, even when reading a cached explanation.
+ const model=S.remote&&S.connection.configured?S.connection.model:''
+ const badge=$('#aiModel')
+ badge.hidden=!model
+ badge.querySelector('bdi').textContent=model
+ badge.title=model?'当前模型 · '+model:''
+ $('#aiNotice').textContent=chat.scope.q?'切题后清除追问 · AI 回答仅供参考':'AI 回答仅供参考'
  aiForm.querySelector('button').disabled=chat.pending||!aiInput.value.trim()
  aiStatus.replaceChildren()
  if(chat.pending)aiStatus.textContent=chat.message?'正在回答…':chat.refresh?'正在重新解析…':'正在读取或生成解析…'

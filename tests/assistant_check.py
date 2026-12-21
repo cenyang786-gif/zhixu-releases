@@ -64,6 +64,15 @@ with tempfile.TemporaryDirectory() as tmp:
             expect(page.locator('.aiSolve')).to_have_count(0)
             click('AI 助手')
             expect(drawer).to_be_visible()
+            model=drawer.locator('#aiComposer #aiModel')
+            expect(model).to_be_visible()
+            expect(model).to_have_text(engine.current['model'])
+            expect(model.locator('svg')).to_be_visible()
+            expect(drawer).not_to_contain_text('Enter 发送')
+            expect(drawer.locator('#aiNotice')).not_to_contain_text(engine.current['model'])
+            page.locator('#aiInput').fill('第一行')
+            page.keyboard.press('Shift+Enter')
+            expect(page.locator('#aiInput')).to_have_value('第一行\n')
             expect(feed).to_be_empty()
             expect(page.locator('#aiContext')).to_be_hidden()
             assert not calls
@@ -78,6 +87,7 @@ with tempfile.TemporaryDirectory() as tmp:
             click('提交答案')
             click('AI 解题')
             expect(feed).to_contain_text('解答 2')
+            expect(model).to_have_text(engine.current['model'])
             question=calls[1]['题目']
             assert question['当前选项']==['A. GPU','B. CPU'] and question['当前参考答案']=='B'
             assert question['已提交作答']=='A' and not calls[1]['之前的问答']
@@ -144,6 +154,14 @@ with tempfile.TemporaryDirectory() as tmp:
             expect(feed).not_to_contain_text('解答 6')
             assert not calls[-1]['之前的问答'] and '首次解答' not in calls[-1]['题目']
             assert feed.evaluate('el=>el.scrollTop===0 && el.scrollHeight>el.clientHeight')
+            page.keyboard.press('Escape')
+            engine.current=dict(model='provider/long-model-'+'v'*150,vision=False)
+            page.reload()
+            click('AI 解题')
+            expect(model).to_have_text(engine.current['model'])
+            expect(model).to_have_attribute('title','当前模型 · '+engine.current['model'])
+            expect(page.locator('#aiSource')).to_have_text('本地解析')
+            assert len(calls)==22
             page.emulate_media(reduced_motion='reduce')
             page.evaluate("document.documentElement.style.fontSize='32px'")
             for w,h in [(375,720),(812,375)]:
@@ -151,6 +169,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert drawer.evaluate('el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight')
                 assert feed.evaluate('el=>el.scrollWidth<=el.clientWidth && el.clientHeight>80')
                 expect(page.locator('#aiInput')).to_be_in_viewport()
+                expect(model).to_be_in_viewport()
+                expect(page.locator('#aiComposer button')).to_be_in_viewport()
+                assert model.evaluate("el=>el.getBoundingClientRect().right<=el.nextElementSibling.getBoundingClientRect().left")
                 assert page.locator('#aiRefresh').bounding_box()['height']>=44
             page.keyboard.press('Escape')
             engine.current={}
@@ -159,6 +180,9 @@ with tempfile.TemporaryDirectory() as tmp:
             expect(feed).to_contain_text('逐步解释')
             expect(page.locator('#aiSource')).to_have_text('本地解析')
             expect(page.locator('#aiStatus')).to_contain_text('请先连接模型')
+            expect(model).to_be_hidden()
+            expect(model).to_have_text('')
+            expect(page.locator('#aiComposer')).to_be_hidden()
             expect(page.locator('#aiRefresh')).to_be_disabled()
             engine.current=dict(model='本地测试',vision=False)
             with app.db(True) as c:

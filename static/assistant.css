@@ -40,17 +40,22 @@ body:has(#aiDrawer[open]){overflow:hidden}
 #aiComposer .row{margin-top:10px;gap:4px}
 #aiComposer button{padding:8px 14px;flex:none}
 #aiComposer button:disabled{cursor:default}
-#aiComposer small,#aiModel{font-size:12px}
-#aiModel{padding:8px 14px 12px;text-align:center;flex:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#aiComposer[hidden]{display:none}
+#aiModel:not([hidden]){
+ display:flex;align-items:center;gap:6px;min-width:0;max-width:100%;
+ padding:5px 9px;border-radius:8px;background:var(--chosen,#edf4ff);
+ color:var(--blue);font-size:13px;font-weight:500;line-height:1.5
+}
+#aiModel bdi{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#aiNotice{padding:8px 14px 12px;font-size:12px;text-align:center;flex:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 @media(max-width:540px){#aiDrawer{width:100vw}#aiComposer{margin-inline:10px}#aiFeed{padding-inline:16px}#aiInput,.aiMessage{font-size:max(16px,1rem)}}
 @media(max-height:560px){
  .aiTop{padding-block:0}
  #aiContext{padding-block:6px;max-height:18dvh}
  #aiComposer{display:flex;align-items:center;gap:8px;padding:4px}
- #aiComposer .row{margin:0}
- #aiInput{height:44px}
- #aiComposer small{display:none}
- #aiModel{padding-block:4px}
+ #aiComposer .row{margin:0;flex:0 1 62%}
+ #aiInput{height:44px;min-width:0;flex:1}
+ #aiNotice{padding-block:4px}
 }
 @media(prefers-reduced-motion:no-preference){#aiDrawer[open]{animation:aiEnter .2s ease-out}}
 @keyframes aiEnter{from{transform:translateX(100%)}to{transform:none}}
