@@ -136,7 +136,7 @@ async function move(op,n,{type,focus=true}={}){
    draw(data)
    if(n!=null||op==='memory-type'||op==='end-practice'||op==='resume-practice')window.scrollTo(0,0)
    if(focus&&!memory&&(op==='reset-item'||op==='read'&&n!=null))focusAnswer(missed)
-   if(op==='submit')$('.verdict')?.scrollIntoView({block:'nearest'})
+   if(op==='submit')showVerdictFlash()
   }
  }finally{
   busy=false;clearTimeout(wait)
@@ -168,8 +168,7 @@ function inputArea(q,v,locked,exam){
  const ty=S.types.indexOf(q.type)
  if(ty<=2&&(ty==2||q.options.length)){
   const choices=ty==2?[['正确','正确'],['错误','错误']]:q.display_options||q.options
-  const keys=ty===2?'1 / T 正确，2 / F 错误':'按 '+esc(q.options.map(o=>o[0]).join(' / '))+' 或 1–'+choices.length+(ty===1?' 多选，再按取消':' 选答')
-  const hint=locked?'':'<div class="pickHint">'+keys+' · '+(exam?'双击或 Enter 保存本题，单独交卷':ty===1?'双击最后一项或按 Enter 提交':'双击选项或按 Enter 提交')+'</div>'
+  const hint=locked?'':'<div class="pickHint">'+esc(pickHint(q,exam))+'</div>'
   return hint+choices.map(([a,t],i)=>'<label class="option"><input name="pick" data-letter="'+(q.display_options?q.options[i][0]:a)+'" type="'+(ty==1?'checkbox':'radio')+'" value="'+a+'" '+(String(v).includes(a)?'checked':'')+'><span>'+esc(t)+'</span></label>').join('')
  }
  if(ty==3)return Array.from({length:q.blanks},(_,i)=>'<input class="blank" value="'+esc(v?.[i])+'" placeholder="第 '+(i+1)+' 空">').join('')
@@ -193,20 +192,6 @@ function doubleClickPick(e){
  pick.checked=true
  changed()
  confirmPick()
-}
-function practiceKeys(run,q,result){
- const keys=['← / → / ↑ / ↓ 切题']
- if(!run.done){
-  if(result)keys.unshift('Enter 下一题')
-  else{
-   const ty=S.types.indexOf(q.type)
-   if(ty===2||(ty<2&&q.options.length))keys.unshift('Shift + ↑ / ↓ 定位选项','空格选择')
-   else if(ty===3)keys.unshift(run.deadline?'Enter 下一空 / 下一题':'Enter 下一空 / 提交')
-   else if(!run.deadline&&ty!==9)keys.unshift('Ctrl + Enter 提交')
-   if(!run.deadline)keys.push('V 查看/隐藏答案')
-  }
- }
- return tiny('快捷键：'+keys.join(' · '))
 }
 function optionSwitch(run,q){
  if(run.done||run.deadline||!S.types.slice(0,2).includes(q.type))return ''
@@ -405,7 +390,7 @@ function drawMemory({run,q,nav,ref},scrollTop){
  const finish=button('结束背题',"move('end-practice')",'check')
  const last=run.done?primary('再背一轮','setup(current.run.b,memoryMode,current.run.subject)','rotate-ccw'):
   next>=0?primary('返回未看题',"move('read',"+next+')','arrow-right'):primary('完成本轮',"move('end-practice')",'check')
- main.innerHTML=head(memoryMode,layoutButton()+button('切换学科','setup(current.run.b,memoryMode,current.run.subject)','sliders-horizontal')+
+ main.innerHTML=head(memoryMode,layoutButton()+shortcutButton()+button('切换学科','setup(current.run.b,memoryMode,current.run.subject)','sliders-horizontal')+
   (!run.done?finish:'')+button('返回题库','leave()','arrow-left'),tiny(esc(runTitle(run))+' · 只记录浏览进度，不计分'))+
   typeSwitchBar(run,false)+'<div class="study"><section id="work" class="memory">'+questionNav(n,total,last)+
   '<div class="questionMeta row between wrap"><div class="row wrap">'+
@@ -417,12 +402,14 @@ function drawMemory({run,q,nav,ref},scrollTop){
   '</section><section class="navigator"><div class="row between"><h2>背题进度</h2>'+tag(run.done?'已结束':seen===total?'已看完':'进行中','blue')+
   '</div><p id="count">已看 '+seen+' / '+total+' · 剩余 '+(total-seen)+'</p>'+progress(seen,total)+optionSwitch(run,q)+
   '<div class="numbers">'+nav.map(i=>'<button class="'+(i.seen?'filled ':'')+(i.n===n?'here':'')+'" onclick="move(\'read\','+i.n+')">'+(i.n+1)+'</button>').join('')+
-  '</div>'+tiny('蓝底已看 · ← / → 切题 · V 显隐答案')+'</section></div>'
+  '</div>'+'<small id="memoryHints"></small>'+'</section></div>'
+ refreshKeyHints()
  applyPracticeLayout()
  paint()
  followNumber(scrollTop)
 }
 function draw(data){
+ dismissFlash()
  stopDictation()
  const scrollTop=current?.run.id===data.run.id?$('.navigator .numbers')?.scrollTop:0
  const before=question(data.q.id)
@@ -440,7 +427,7 @@ function draw(data){
  const group=collectionFor(run),ended=run.done&&done<total
  const last=done<total?primary('返回未答题',"move('read',"+nav.findIndex(i=>live?!i.filled:!i.answered)+')','arrow-right'):
   !live?primary('再练一轮',group?'practiceCollection(false,current.run)':'setup('+run.b+',current.run.mode,current.run.subject)','rotate-ccw'):''
- main.innerHTML=head(group?group.title+'练习':esc(runTitle(run)),layoutButton()+(!live&&!group?button('切换模式',"setup("+run.b+",'"+esc(run.mode)+"','"+esc(run.subject||'')+"')",'sliders-horizontal'):'')+(!exam&&!run.done?button('结束做题',"move('end-practice')",'check'):'')+button(group?'返回'+group.title:'返回题库','leave()','arrow-left'),tiny((group?esc(bank(file(q.file).b)?.name):esc(run.mode))+' · '+(ended?'本轮已结束':run.done?'本轮已完成':done+' / '+total+' 题')))+
+ main.innerHTML=head(group?group.title+'练习':esc(runTitle(run)),layoutButton()+shortcutButton()+(!live&&!group?button('切换模式',"setup("+run.b+",'"+esc(run.mode)+"','"+esc(run.subject||'')+"')",'sliders-horizontal'):'')+(!exam&&!run.done?button('结束做题',"move('end-practice')",'check'):'')+button(group?'返回'+group.title:'返回题库','leave()','arrow-left'),tiny((group?esc(bank(file(q.file).b)?.name):esc(run.mode))+' · '+(ended?'本轮已结束':run.done?'本轮已完成':done+' / '+total+' 题')))+
  (run.done?(exam?examReport(nav):practiceReport(nav)):'')+typeSwitchBar(run,live)+
  '<div class="study"><section id="work">'+questionNav(n,total,last)+
  '<div class="questionMeta row between wrap"><div class="row wrap">'+tag(q.subject,'violet')+tag(q.type,'blue')+choiceOrderHint(run,q)+(q.generated?tag('知识点出题','green'):'')+tiny(esc([q.chapter,q.topic&&'来源知识点：'+q.topic].filter(Boolean).join(' · ')))+'</div>'+
@@ -453,12 +440,13 @@ function draw(data){
  '<div class="row wrap">'+layoutTool('reveal',!exam&&!run.done&&!result?(!ref?button('查看答案',"move('reveal')",'eye'):button('隐藏答案',"move('hide')",'eye-off')):'')+layoutTool('submit',!exam&&!run.done&&!result?primary('提交答案',"move('submit')",'check'):!exam&&result?button('重做本题',"move('reset-item')",'rotate-ccw'):'')+'</div></div>'+
  '<div class="actionSlot" data-slot="2"></div><span id="wait"></span>'+(ref?feedback(ref,result):'')+'<div class="actionSlot" data-slot="3"></div>'+
  (!live?tiny(esc(file(q.file).name)+' · 第 '+q.page+' 页 · 原题号 '+esc(q.num||'未编号')):'')+
- practiceKeys(run,q,result)+
+ '<div id="practiceHints"></div>'+
  '</section><section class="navigator"><div class="row between"><h2>答题卡</h2>'+(live?'<b id="clock"></b>':tag(ended?'本轮结束':run.done?'本轮完成':'进行中','blue'))+'</div><p id="count">已答 '+done+' / '+total+' · 剩余 '+(total-done)+'</p>'+progress(done,total)+optionSwitch(run,q)+
  (!exam&&!run.done&&total>1?'<div class="orderTools">'+button('打乱题序',"reorderRun('shuffle')",'shuffle')+button('恢复题序',"reorderRun('sequence')",'list-ordered')+button('错题优先',"reorderRun('wrong')",'flame')+button('未做优先',"reorderRun('unanswered')",'circle-dashed')+'</div>':'')+
- '<div class="numbers">'+nav.map(i=>'<button class="'+((live?i.filled:i.answered)?'filled ':'')+(i.seen?'seen ':'')+(i.marked?'marked ':'')+(n==i.n?'here':'')+'" onclick="move(\'read\','+i.n+')">'+(i.n+1)+'</button>').join('')+'</div>'+tiny('蓝底已答 · 圆点已看 · 方向键可上下左右跳题'+(exam?' · 橙色待检查':''))+
+ '<div class="numbers">'+nav.map(i=>'<button class="'+((live?i.filled:i.answered)?'filled ':'')+(i.seen?'seen ':'')+(i.marked?'marked ':'')+(n==i.n?'here':'')+'" onclick="move(\'read\','+i.n+')">'+(i.n+1)+'</button>').join('')+'</div>'+tiny('蓝底已答 · 圆点已看'+(exam?' · 橙色待检查':''))+
  (!exam&&done>0?'<div class="space">'+button('重置本轮进度','resetCurrentRun()','rotate-ccw','danger')+'</div>':'')+
  (live?primary('交卷',"move('finish')",'send'):'')+'</section></div>'
+ refreshKeyHints()
  applyPracticeLayout()
  if($('#board'))bindBoard(value)
  // Setting the value after parsing keeps an initial newline in a code answer.
@@ -467,6 +455,7 @@ function draw(data){
  $('#answers').oninput=changed
  $('#answers').ondblclick=doubleClickPick
  if($('#voiceButton'))bindDictation()
+ if(result)markAnswerOptions()
  if(live){
   const end=Date.now()+(run.deadline-data.now)*1000
   function tick(){const s=Math.max(0,Math.ceil((end-Date.now())/1000));if($('#clock'))$('#clock').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
@@ -639,90 +628,6 @@ function bindBoard(v){
  }
  canvas.onpointerup=canvas.onpointercancel=()=>{active=false;changed()}
 }
-window.addEventListener('keydown',e=>{
- if(route!='practice'||!current||busy||modal.open||$('#updateDialog')?.open||$('#supportDialog')?.open||e.altKey||e.metaKey||e.isComposing)return
- const el=document.activeElement
- const inText=el&&(el.tagName=='TEXTAREA'||el.tagName=='SELECT'||el.isContentEditable||(el.tagName=='INPUT'&&!['radio','checkbox','button','submit'].includes(el.type)))
- const {run,q,nav,result,ref}=current,n=run.pos,total=nav.length,exam=!!run.deadline,ty=S.types.indexOf(q.type)
- if(e.repeat&&e.key==='Enter'&&(!inText||e.ctrlKey||el.classList.contains('blank'))){e.preventDefault();return}
- if(inText){
-  if(el.classList.contains('blank')&&e.key=='Enter'&&!e.shiftKey&&!e.ctrlKey){
-   e.preventDefault()
-   const blanks=$$('.blank'),idx=blanks.indexOf(el)
-   if(idx>=0&&idx<blanks.length-1)blanks[idx+1].focus()
-   else if(!exam&&!result)move('submit')
-   else if(n<total-1)move('read',n+1)
-  }else if(el.id=='long'&&e.key=='Enter'&&e.ctrlKey&&!exam&&!result){
-   e.preventDefault();move('submit')
-  }
-  return
- }
- if(e.ctrlKey)return
- if(el?.matches('[data-mark],.questionNav button,.actionSlot button,.layoutButton,.typePill,.copyAnswer,#voiceButton')&&(e.key==='Enter'||e.key===' '))return
- const picks=$$('#answers:not(:disabled) input[name=pick]')
- if(picks.length&&e.shiftKey&&['ArrowUp','ArrowDown'].includes(e.key)){
-  e.preventDefault()
-  const i=picks.indexOf(el),step=e.key==='ArrowUp'?-1:1
-  picks[i<0?(step>0?0:picks.length-1):(i+step+picks.length)%picks.length].focus()
-  return
- }
- if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))e.preventDefault()
- // Arrow navigation must be able to pass through text questions without
- // turning the next arrow into a caret movement.
- const jump=index=>move('read',index,{focus:false})
- if(e.key=='ArrowLeft'&&n>0)return jump(n-1)
- if(e.key=='ArrowRight'&&n<total-1)return jump(n+1)
- if(e.key=='ArrowUp'||e.key=='ArrowDown'){
-  const grid=$('.numbers')
-  const cols=grid?Math.max(1,getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length):5
-  if(e.key=='ArrowUp'&&n>=cols)return jump(n-cols)
-  if(e.key=='ArrowDown'){
-   const next=n+cols<total?n+cols:(Math.floor(n/cols)<Math.floor((total-1)/cols)?total-1:-1)
-   if(next>=0)return jump(next)
-  }
- }
- if(run.mode===memoryMode){
-  if(e.key==='Enter'&&!el?.closest('button,a')&&n<total-1){e.preventDefault();move('read',n+1)}
-  if(e.key.toLowerCase()==='v'&&ref){e.preventDefault();toggleMemoryAnswer()}
-  return
- }
- if(run.done)return
- if(e.key=='Enter'){
-  e.preventDefault()
-  if(picks.length&&!result){
-   if(readValue())return confirmPick()
-   picks[0].focus()
-   return say('请先选择答案')
-  }
-  if(!exam&&!result){
-   const v=readValue(),has=Array.isArray(v)?v.some(Boolean):!!v
-   if(has)return move('submit')
-  }else if(n<total-1)return move('read',n+1)
-  return
- }
- if((e.key=='v'||e.key=='V')&&!exam&&!result){e.preventDefault();return move(ref?'hide':'reveal')}
- if(e.key=='Escape'&&!exam&&!result&&ref){e.preventDefault();return move('hide')}
- if(result||(exam&&run.done))return
- if(!picks.length)return
- let target=null
- if(ty==2){
-  if(/^[1tTyY]$/.test(e.key))target=picks.find(x=>x.value=='正确')
-  else if(/^[2fFnN]$/.test(e.key))target=picks.find(x=>x.value=='错误')
- }else if(ty<=1){
-  if(/^[1-8]$/.test(e.key))target=picks[Number(e.key)-1]
-  else if(/^[a-hA-H]$/.test(e.key))target=picks.find(x=>x.dataset.letter==e.key.toUpperCase())
- }
- if(target){
-  e.preventDefault()
-  if(e.repeat)return
-  target.focus({preventScroll:true})
-  target.closest('.option').scrollIntoView({block:'nearest'})
-  target.checked=ty==1?!target.checked:true
-  changed()
- }
-})
-
-
 async function setCause(index){
  const {id:r,pos:n}=current.run
  await api('cause',{r,n,cause:['自己做错','识别有误','标准答案有误'][index]})

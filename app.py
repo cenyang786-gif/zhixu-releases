@@ -781,8 +781,11 @@ def session(d):
         else:
             ref=result or (disclosed(c,q) if i['shown'] and not exam else None)
         shuffled_choices(c,run,i,q,data,entering)
-        if ref and q['type'] in TYPES[:2] and (memory or 'display_options' in data):
+        if ref and q['type'] in TYPES[:2]:
             ref['letters']=grade.choice_key(ref['answer'],data['options'])
+        if ref and q['type']==TYPES[2]:
+            truth=extract.truth_value(ref['answer'])
+            if truth is not None:ref['letters']='正确' if truth else '错误'
         return dict(run=run,q=data,nav=nav,value=load(i['draft']),result=result,ref=ref,now=now())
 
 
@@ -1046,6 +1049,34 @@ def save_practice_layout(c,layout):
         c.execute('insert or replace into practice_layout(id,layout) values(1,?)',(dump(layout),))
     return dict(layout=layout)
 
+SHORTCUTS={
+    'prev':('上一题','ArrowLeft'),'next':('下一题','ArrowRight'),
+    'up':('答题卡上一行','ArrowUp'),'down':('答题卡下一行','ArrowDown'),
+    'submit':('提交 / 继续','Enter'),'text':('简答题提交','Ctrl+Enter'),
+    'reveal':('显示 / 隐藏答案','V'),'retry':('重做本题','R'),
+    'pickPrev':('定位上一选项','Shift+ArrowUp'),'pickNext':('定位下一选项','Shift+ArrowDown'),
+    'fav':('收藏','S'),'focus':('标记不会','J'),'master':('标记已掌握','M'),
+    'true':('判断正确','T'),'false':('判断错误','F'),
+    **{'choice'+letter:('选项 '+letter,letter) for letter in 'ABCDEFGH'}
+}
+def save_shortcuts(c,keys):
+    check(isinstance(keys,dict) and keys.keys()==SHORTCUTS.keys(),'快捷键列表有变，请重新打开设置')
+    used={}
+    for action,key in keys.items():
+        check(isinstance(key,str) and len(key)<=30 and re.fullmatch(
+            r'(?:Shift\+)?(?:[A-Z0-9]|Arrow(?:Left|Right|Up|Down)|PageUp|PageDown|Home|End|Enter|F[2489])|Ctrl\+(?:Shift\+)?(?:Enter|Arrow(?:Left|Right|Up|Down))',key)
+            and key not in '12345678YN','此快捷键不可用')
+        if action=='text':
+            check(key.startswith('Ctrl+') or re.fullmatch(r'(Shift\+)?F[2489]',key),'请使用 Ctrl 组合键或功能键')
+        # Choice letters and true/false aliases never operate on the same question.
+        scopes=('choice',) if action.startswith('choice') else ('judge',) if action in ('true','false') else ('choice','judge')
+        for scope in scopes:
+            check((scope,key) not in used,'快捷键冲突，请重新设置')
+            used[scope,key]=action
+    changed={name:key for name,key in keys.items() if key!=SHORTCUTS[name][1]}
+    c.execute('insert or replace into practice_shortcuts(id,bindings) values(1,?)',(dump(changed),))
+    return dict(shortcuts=keys)
+
 def start_voice_typing():
     """Open the Windows dictation panel only in the foreground desktop host."""
     if os.name!='nt' or os.getenv('STUDY_WINDOW')!='1':return False
@@ -1113,12 +1144,17 @@ def api(op):
         with locks[('repair',d['f'])]:
             return repair_questions(d['f'])
     with db(op not in ['state','page','report','history','detail']) as c:
+        if op=='practice-shortcuts':
+            return save_shortcuts(c,d.get('shortcuts'))
         if op=='practice-layout':
             check('layout' in d)
             return save_practice_layout(c,d['layout'])
         if op=='state':
             layout=c.execute('select layout from practice_layout where id=1').fetchone()
+            bindings=c.execute('select bindings from practice_shortcuts where id=1').fetchone()
+            overrides=load(bindings[0]) if bindings else {}
             return dict(banks=allrows(c,'select * from banks order by id desc'),
+                shortcutDefaults=SHORTCUTS,shortcuts={k:overrides.get(k,v[1]) for k,v in SHORTCUTS.items()},
                 practiceLayout=load(layout[0]) if layout else None,
                 subjectLibrary=subject_library(c),
                 trash=allrows(c,'select id,b,kind,name,title,amount,created from recycle order by id desc'),
