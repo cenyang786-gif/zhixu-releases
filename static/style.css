@@ -353,6 +353,8 @@ dialog{padding:20px 15px}
 .connectGrid label{font-size:14px;color:#293751;font-weight:500}
 .connectGrid label.row{margin-top:2px}
 .connectGrid .row label{min-width:186px;margin:0 0 16px}
+.connectGrid .timeouts{align-items:flex-start}
+.connectGrid .timeouts small{margin-top:4px}
 #services{display:flex;gap:8px;flex-wrap:wrap;padding:6px 0 16px}
 #services button{padding:9px 13px}
 #services .selected,.aiQuick{border-color:#bcd2fd;background:#edf4ff;color:#225fe2}

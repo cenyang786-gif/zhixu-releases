@@ -1185,6 +1185,10 @@ function editProvider(i){
  $('#cancelProvider').hidden=false
  const idx=p?providers.findIndex(row=>row[1]===p.url):4
  preset(idx<0?4:idx,!!p)
+ if(!p){
+  $('#connectTimeout').value=10
+  $('#readTimeout').value=90
+ }
  $('#editorTitle').textContent=p?'编辑供应商':'添加供应商'
  $('#remember').checked=p?.remember??true
  $('#providerName').focus()
@@ -1223,6 +1227,9 @@ function connectionPage(){
  field('接口地址','<input type="url" spellcheck="false" placeholder="中转站填 https://你的域名 或 https://你的域名/v1" id="serviceUrl">')+
  '<div class="row wrap">'+field('接口格式','<select id="protocol"><option value="chat">Chat Completions</option><option value="messages">Anthropic Messages</option><option value="responses">OpenAI Responses</option></select>')+
  field('模型 ID '+link('获取可用模型','fetchModels(this)'),'<input id="modelId" list="modelList" placeholder="填写服务商提供的模型 ID" spellcheck="false"><datalist id="modelList"></datalist>')+'</div><div id="modelPicker"></div>'+
+ '<div class="row wrap timeouts">'+
+ field('连接超时（秒）','<input id="connectTimeout" type="number" min="1" max="120" step="1" required inputmode="numeric">'+tiny('等待建立连接，1–120 秒'))+
+ field('读取超时（秒）','<input id="readTimeout" type="number" min="1" max="600" step="1" required inputmode="numeric">'+tiny('等待下一段数据，1–600 秒'))+'</div>'+
  '<label class="row"><input type="checkbox" id="vision">模型支持图片识别与图形批改</label>'+
  '<label class="row"><input type="checkbox" id="remember" '+(c.remember?'checked':'')+'>在此 Windows 账户加密保存密钥</label>'+tiny('取消勾选后，密钥仅在这次服务运行期间有效。')+
  '<div id="connectionResult" role="status"></div>'+
@@ -1264,6 +1271,10 @@ function preset(i,restore=false){
  $('#serviceUrl').value=restore?c.url:url
  $('#protocol').value=restore?c.protocol:protocol
  $('#modelId').value=restore?c.model:model
+ if(restore){
+  $('#connectTimeout').value=c.connect_timeout??10
+  $('#readTimeout').value=c.read_timeout??90
+ }
  $('#modelList').innerHTML=i==0?opts(['deepseek-flash','deepseek-v4-pro']):''
  $('#vision').checked=restore?c.vision:vision
  $('#getKey').hidden=!href
@@ -1277,14 +1288,29 @@ function pickModel(v){
  $('#modelId').value=v
  $('#modelId').dispatchEvent(new Event('input'))
 }
+function connectionTimeouts(){
+ const connect=$('#connectTimeout'),read=$('#readTimeout')
+ for(const input of [connect,read]){
+  if(input.checkValidity())continue
+  const el=$('#connectionResult')
+  el.className='red'
+  el.textContent=(input===connect?'连接':'读取')+'超时请填写 '+input.min+'–'+input.max+' 秒的整数'
+  input.focus()
+  input.reportValidity()
+  return null
+ }
+ return {connect_timeout:connect.valueAsNumber,read_timeout:read.valueAsNumber}
+}
 async function fetchModels(btn){
  const el=$('#connectionResult')
  const url=$('#serviceUrl').value.trim(),key=$('#keyInput').value.trim(),protocol=$('#protocol').value
  if(!url)return say('请先填写接口地址')
+ const timeouts=connectionTimeouts()
+ if(!timeouts)return
  btn.disabled=true
  el.className='blue';el.textContent='正在获取该接口可用模型…'
  try{
-  const r=await api('connection',{action:'models',url,key,protocol,provider:editingProvider})
+  const r=await api('connection',{action:'models',url,key,protocol,provider:editingProvider,...timeouts})
   const cur=$('#modelId').value.trim()
   $('#modelList').innerHTML=opts(r.models)
   $('#modelPicker').innerHTML=field('选择可用模型（共 '+r.models.length+' 个）',sel('modelSelect',r.models,r.models.includes(cur)?cur:'','请选择模型','pickModel(this.value)'))
@@ -1347,6 +1373,9 @@ async function connectAI(action){
  const el=$('#connectionResult')
  const data={action,provider:editingProvider,name:$('#providerName').value}
  if(action!='disconnect'){
+  const timeouts=connectionTimeouts()
+  if(!timeouts)return
+  Object.assign(data,timeouts)
   data.url=$('#serviceUrl').value.trim()
   data.model=$('#modelId').value.trim()
   data.key=$('#keyInput').value.trim()
@@ -1375,7 +1404,7 @@ async function connectAI(action){
    S.connection=reply;S.remote=reply.configured;S.vision=reply.vision
    connectionPage();paint()
    $('#connectionResult').className='green'
-   $('#connectionResult').textContent=action=='disconnect'?'已断开，默认连接的密钥已清除。':data.provider?'供应商已保存，可在 AI 助手中切换。':'已连接并保存，新的识别与批改请求将使用此模型。'
+   $('#connectionResult').textContent=action=='disconnect'?'已断开，默认连接的密钥已清除。':data.provider?'供应商已保存，可在 AI 助手中切换。':'已连接并保存，新的 AI 请求将使用此模型和超时设置。'
   }
  }catch(error){el.className='red';el.textContent=error.message}
  finally{panel.inert=false}

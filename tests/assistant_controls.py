@@ -9,13 +9,17 @@ with tempfile.TemporaryDirectory() as tmp:
     import app,engine
     app.timer=lambda:None
     engine.ENV=Path(tmp)/'.env'
-    engine.current=dict(remember=True,url=engine.DEFAULT,key='mock-secret',protocol='chat',model='deepseek-flash',vision=True)
+    engine.current=dict(remember=True,connect_timeout=17,read_timeout=143,url=engine.DEFAULT,key='mock-secret',protocol='chat',model='deepseek-flash',vision=True)
     posts=[]
     class Result:
         status_code=200
         def __init__(self,data):self.data=data
         def json(self):return self.data
+    def assert_timeout(url,kw):
+        if url.startswith('https://alt.invalid/'):assert kw['timeout']==(32,355)
+        if url.startswith('https://api.deepseek.com/'):assert kw['timeout']==(17,143)
     def get(url,**kw):
+        assert_timeout(url,kw)
         if url=='https://alt.invalid/v1/models':
             assert kw['headers']['Authorization']=='Bearer alt-secret'
             return Result(dict(data=[dict(id='deepseek-flash'),dict(id='alt-model')]))
@@ -23,6 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert kw['headers']['Authorization']=='Bearer mock-secret'
         return Result(dict(data=[dict(id=x) for x in ['deepseek-flash','deepseek-v4-pro','another-model']]))
     def post(url,**kw):
+        assert_timeout(url,kw)
         data=kw['json']
         if url.startswith('https://alt.invalid/'):
             assert kw['headers']['Authorization']=='Bearer alt-secret'
@@ -122,7 +127,12 @@ with tempfile.TemporaryDirectory() as tmp:
             click('关闭 AI 侧栏')
             p.set_viewport_size(dict(width=1320,height=840))
             click('连接 AI')
+            expect(p.locator('#readTimeout')).to_have_value('143')
             click('添加供应商')
+            expect(p.locator('#connectTimeout')).to_have_value('10')
+            expect(p.locator('#readTimeout')).to_have_value('90')
+            p.locator('#connectTimeout').fill('32')
+            p.locator('#readTimeout').fill('355')
             p.locator('#providerName').fill('第二接口')
             p.locator('#serviceUrl').fill('https://alt.invalid/v1')
             p.locator('#keyInput').fill('alt-secret')
@@ -130,6 +140,11 @@ with tempfile.TemporaryDirectory() as tmp:
             p.on('dialog',lambda d:d.accept())
             click('验证并保存')
             expect(p.locator('.providerRow')).to_contain_text('第二接口')
+            expect(p.locator('#readTimeout')).to_have_value('143')
+            p.locator('.providerRow').get_by_role('button',name='编辑').click()
+            expect(p.locator('#connectTimeout')).to_have_value('32')
+            expect(p.locator('#readTimeout')).to_have_value('355')
+            click('取消编辑')
             other=next(iter(engine.profiles))
             assert engine.current['key']=='mock-secret'
             assert 'alt-secret' not in str(engine.public())+p.content()+engine.ENV.read_text()
@@ -158,6 +173,8 @@ with tempfile.TemporaryDirectory() as tmp:
             click('设为默认')
             expect(p.locator('.connectionCard')).to_contain_text('alt.invalid')
             assert engine.current['key']=='alt-secret'
+            assert engine.timeouts(engine.current)==(32,355)
+            assert engine.timeouts(engine.public()['profiles'][0])==(17,143)
             click('移除')
             expect(p.locator('.providerRow')).to_have_count(0)
             assert not engine.profiles

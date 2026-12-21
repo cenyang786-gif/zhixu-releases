@@ -3,6 +3,7 @@ import os,json,re,base64,time,threading,io,uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 import requests
+from urllib3.exceptions import ReadTimeoutError
 from dotenv import dotenv_values,set_key
 import win32crypt
 from functools import lru_cache
@@ -33,6 +34,8 @@ def load_prompt(name,**values):
 ENV=Path(__file__).resolve().with_name('.env')
 TYPES="单项选择题 多项选择题 判断题 填空题 名词解释题 简答题 论述题 计算题 分析题 画图题 编程题 其他题型".split()
 DEFAULT='https://api.deepseek.com/chat/completions'
+CONNECT_TIMEOUT=10
+READ_TIMEOUT=90
 ROUTES={'chat':'chat/completions','messages':'messages','responses':'responses'}
 lock=threading.Lock()
 gate=threading.BoundedSemaphore(3)
@@ -48,6 +51,27 @@ def _get(url,**kw):
     return requests.get(url,**kw) if requests.get is not _orig_get else _http.get(url,**kw)
 
 class CloudError(ValueError):pass
+
+def timeouts(conf):
+    connect=conf.get('connect_timeout',CONNECT_TIMEOUT)
+    read=conf.get('read_timeout',READ_TIMEOUT)
+    if type(connect) is not int or not 1<=connect<=120:raise CloudError('连接超时请填写 1–120 秒的整数')
+    if type(read) is not int or not 1<=read<=600:raise CloudError('读取超时请填写 1–600 秒的整数')
+    return connect,read
+
+def cloud_request(send,url,timeout,**kwargs):
+    try:
+        return send(url,timeout=timeout,allow_redirects=False,**kwargs)
+    except requests.exceptions.ConnectTimeout:
+        raise CloudError(f'连接超时（{timeout[0]} 秒），请检查网络或调整「连接超时」') from None
+    except requests.exceptions.ReadTimeout:
+        pass
+    except requests.Timeout:
+        raise CloudError('请求超时，请检查网络或调整「连接 AI」中的超时时间') from None
+    except requests.ConnectionError as exc:
+        # Requests wraps timeouts while consuming the response body in ConnectionError.
+        if not exc.args or not isinstance(exc.args[0],ReadTimeoutError):raise
+    raise CloudError(f'读取超时（{timeout[1]} 秒），请稍后重试或调大「读取超时」') from None
 
 def endpoint(raw,protocol):
     if protocol not in ROUTES:raise CloudError('请选择接口格式')
@@ -87,6 +111,7 @@ def connection_for(profile_id):
 
 def profile_info(i,c):
     return dict(id=i,name=c.get('name') or urlsplit(c['url']).hostname,model=c['model'],
+                connect_timeout=c.get('connect_timeout',CONNECT_TIMEOUT),read_timeout=c.get('read_timeout',READ_TIMEOUT),
                 protocol=c['protocol'],url=c['url'],vision=c.get('vision',False),remember=c.get('remember',True))
 
 condition='已配置' if current else '未连接'
@@ -128,6 +153,7 @@ def public():
         return dict(profiles=[profile_info(i,c) for i,c in profiles.items()],assistant=assistant_profile(current) if current else None,
             model=current.get('model','deepseek-flash'),url=current.get('url',DEFAULT),
             protocol=current.get('protocol','chat'),configured=bool(current),status=condition,
+            connect_timeout=current.get('connect_timeout',CONNECT_TIMEOUT),read_timeout=current.get('read_timeout',READ_TIMEOUT),
             vision=current.get('vision',True),remember=current.get('remember',True))
 
 def save(conf,extras):
@@ -158,6 +184,8 @@ def configure(d):
                 else:save(current,extras)
         return public()
     old={} if provider=='new' else connection_for(provider)
+    # The assistant only sends a provider ID when listing its saved models.
+    timeout=timeouts({**old,**d})
     if action=='models':
         protocol=d.get('protocol','chat')
         url=endpoint(d.get('url',''),protocol)
@@ -169,8 +197,7 @@ def configure(d):
         if protocol=='messages':
             headers={'x-api-key':key,'anthropic-version':'2023-06-01','Accept':'application/json'}
         try:
-            r=_get(models_url,headers=headers,timeout=(8,15),allow_redirects=False)
-        except requests.Timeout:raise CloudError('获取模型列表超时') from None
+            r=cloud_request(_get,models_url,timeout,headers=headers)
         except requests.RequestException:raise CloudError('无法获取模型列表，请检查接口地址和网络') from None
         if r.status_code!=200:
             raise CloudError(f'获取模型失败（HTTP {r.status_code}），可直接在服务商后台查看模型 ID')
@@ -189,7 +216,8 @@ def configure(d):
     key=d.get('key','').strip()
     if not key and old.get('url')==url and old.get('protocol')==protocol:key=old['key']
     if not key or not re.fullmatch(r'[!-~]{1,4096}',key):raise CloudError('请输入当前接口的 API Key')
-    candidate=dict(key=key,model=model,url=url,protocol=protocol,vision=bool(d.get('vision')),remember=bool(d.get('remember',True)))
+    candidate=dict(key=key,model=model,url=url,protocol=protocol,vision=bool(d.get('vision')),remember=bool(d.get('remember',True)),
+                   connect_timeout=timeout[0],read_timeout=timeout[1])
     if provider:
         name=d.get('name','').strip() or urlsplit(url).hostname
         if not name.isprintable() or len(name)>60:raise CloudError('连接名称请使用 1 至 60 个可见字符')
@@ -250,8 +278,7 @@ def call(conf,system,text,pictures,budget):
         payload['tools']=[dict(type='web_search_20250305',name='web_search',max_uses=2)]
     try:
         with gate:
-            r=_post(conf['url'],json=payload,headers=headers,timeout=(10,90),allow_redirects=False)
-    except requests.Timeout:raise CloudError('连接超时，请检查网络、代理或稍后重试') from None
+            r=cloud_request(_post,conf['url'],timeouts(conf),json=payload,headers=headers)
     except requests.exceptions.SSLError:raise CloudError('SSL 证书验证失败，请检查中转站 HTTPS 证书或本地代理设置') from None
     except requests.exceptions.ProxyError:raise CloudError('本地代理连接失败，请检查系统代理或科学上网软件设置') from None
     except requests.RequestException:raise CloudError('无法连接服务（域名无法解析或服务器拒绝连接），请检查中转站地址和网络') from None
@@ -373,9 +400,8 @@ def search_deepseek(active,message):
     if urlsplit(active['url']).hostname!='api.deepseek.com':raise CloudError('当前接口不支持联网搜索')
     try:
         with gate:
-            response=_post('https://api.deepseek.com/v1/tools/search',
-                headers={'Authorization':'Bearer '+active['key']},json=dict(query=message,count=5),
-                timeout=(8,30),allow_redirects=False)
+            response=cloud_request(_post,'https://api.deepseek.com/v1/tools/search',timeouts(active),
+                headers={'Authorization':'Bearer '+active['key']},json=dict(query=message,count=5))
         if response.status_code!=200:
             raise CloudError(f'联网搜索失败（HTTP {response.status_code}），请检查搜索权限或关闭联网搜索')
         rows=response.json()['results']
