@@ -563,6 +563,7 @@ def shuffled_choices(c,run,item,q,data,entering):
     # from all safe permutations except the last one, even for two movable options.
     order=load(item['option_order']) if item['option_order'] else []
     if sorted(order)!=movable:
+        if c is None:raise ValueError('选项已变更，请重新打开此题')
         order=movable
         entering=True
     if entering:
@@ -573,6 +574,135 @@ def shuffled_choices(c,run,item,q,data,entering):
     positions=list(range(len(opts)))
     for dest,src in zip(movable,order):positions[dest]=src
     data['display_options']=[[opts[src][0],opts[dest][0]+'. '+texts[src]] for dest,src in enumerate(positions)]
+
+def tutor_signature(q):
+    # Do not invalidate an explanation on a new attempt, bookmark or reshuffle.
+    src=q.get('source') or {}
+    parts=[q['type'],extract.display_body(q),q.get('crop'),q.get('page') if q.get('crop') else None,
+           q['status'],q['answer'],q['analysis'],src.get('image'),src.get('crop')]
+    if src.get('crop'):parts.extend([src.get('file'),src.get('page')])
+    return hashlib.sha256(dump(parts).encode()).hexdigest()
+
+def tutor_scope(c,r,qid):
+    run=get(c,'runs',r)
+    item=c.execute('select * from items where r=? and n=? and q=?',(r,run['pos'],qid)).fetchone()
+    check(item,'当前题目已变更，请重新打开解析')
+    check(not run['deadline'] or run['done'],'请先交卷')
+    q=load(get(c,'questions',qid)['data'])
+    memory=run['mode']==MEMORY_MODE
+    check(has_memory_answer(q) if memory else item['result'] or item['shown'],'请先提交或查看答案')
+    return run,item,q
+
+def tutor_options(run,item,q):
+    if q['type'] not in TYPES[:2]:return [],{}
+    opts=extract.question_options(q)
+    display=dict(options=opts)
+    shuffled_choices(None,run,item,q,display,False)
+    rows=display.get('display_options',opts)
+    return [text for _,text in rows],{key:opts[i][0] for i,(key,_) in enumerate(rows)}
+
+def tutor_question(c,item,q,options,mapping):
+    # A submitted result can contain a historical copy of the reference answer.
+    ref=disclosed(c,q)
+    data=dict(题型=q['type'],题干=q['body'],答案状态=ref['status'],
+              原题参考答案=ref['answer'],原解析=ref['analysis'])
+    if options:
+        opts=extract.question_options(q)
+        data.update(题干=extract.option_fields(q)[0],当前选项=options,原题到当前=mapping)
+        letters=grade.choice_key(ref['answer'],opts)
+        if letters and set(letters)<=mapping.keys():
+            data['当前参考答案']=''.join(sorted(mapping[k] for k in letters))
+    pics={}
+    if q.get('crop'):pics['题图']=crop_image(c,q['file'],q['page'],q['crop'])
+    if ref.get('image'):
+        image=ref['image']
+        if image.startswith('/answer-image/'):image=answer_image_data_uri(image.split('/')[-1])
+        if image:pics['参考答案图']=image
+    if item['result']:
+        value=load(item['draft'])
+        if isinstance(value,str) and value.startswith('data:image/png;base64,'):
+            pics['作答图']=value
+        elif value:
+            if '原题到当前' in data:
+                value=''.join(sorted(data['原题到当前'].get(k,k) for k in value))
+            data['已提交作答']=value
+    if pics:
+        if engine.current.get('vision'):data['附图顺序']=list(pics)
+        else:
+            check(data['题干'].strip(),'本题需要图片识别，请先连接支持图片的模型')
+            data['未附图片']=list(pics)
+            pics.clear()
+    check(len(dump(data))<=48000,'本题内容过长，请从「AI 助手」分段提问')
+    return data,list(pics.values())
+
+def tutor_labels(text,mapping):
+    # Only translate explicit option markers; leave formulae, code and words intact.
+    return re.sub(r'【([A-H])】',lambda m:'【'+mapping.get(m[1],m[1])+'】',text) if mapping else text
+
+def tutor_attempt(item):
+    return hashlib.sha256(item['draft'].encode()).hexdigest() if item['result'] else ''
+
+def cached_explanation(saved,item,mapping):
+    answer=saved['answer']
+    if saved.get('mistake') and saved['attempt']==tutor_attempt(item):
+        answer+='\n\n错因分析\n'+saved['mistake']
+    return tutor_labels(answer,mapping)
+
+def question_chat(d,message,turns):
+    qid=d['q']
+    refresh=d.get('refresh') is True
+    check(not refresh or not message)
+    check(message or not turns)
+    with db() as c:
+        run,item,q=tutor_scope(c,d['r'],qid)
+        signature=tutor_signature(q)
+        check(d.get('signature',signature)==signature,'本题已修改，请重新打开题目')
+        options,mapping=tutor_options(run,item,q)
+        row=c.execute('select signature,data from ai_explanations where q=?',(qid,)).fetchone()
+        explanation=''
+        if row and row['signature']==signature:
+            explanation=cached_explanation(load(row['data']),item,mapping)
+        if not message and not refresh and row:
+            if not explanation:return dict(stale=True)
+            return dict(answer=explanation,cached=True)
+        check(not message or explanation,'本题解析已过期，请重新解析')
+        check(engine.current,'请先连接模型，再使用 AI 解题')
+        question,pics=tutor_question(c,item,q,options,mapping)
+    if message:
+        question['首次解答']=explanation
+        return engine.tutor(question,message,turns,pics)
+
+    # Keep the connection and write transaction out of the network request.
+    result=engine.tutor(question,'',[],pics)
+    original={v:k for k,v in mapping.items()}
+    saved=dict(answer=tutor_labels(result['answer'],original))
+    if result.get('mistake') and item['result']:
+        saved.update(mistake=tutor_labels(result['mistake'],original),attempt=tutor_attempt(item))
+    with db(True) as c:
+        latest=load(get(c,'questions',qid)['data'])
+        check(tutor_signature(latest)==signature,'解题期间题目已修改，请重新打开题目')
+        c.execute('insert or replace into ai_explanations(q,signature,data) values(?,?,?)',
+                  (qid,signature,dump(saved)))
+    return dict(answer=cached_explanation(saved,item,mapping),cached=False)
+
+def ai_chat(d):
+    check(isinstance(d,dict))
+    message,turns=d.get('message',''),d.get('turns',[])
+    check(isinstance(message,str) and len(message)<=4000,'提问不能超过 4000 字')
+    message=message.strip()
+    check(isinstance(turns,list) and len(turns)<=12)
+    for turn in turns:
+        check(isinstance(turn,dict) and turn.keys()=={'question','answer'} and
+              isinstance(turn['question'],str) and len(turn['question'])<=4000 and
+              isinstance(turn['answer'],str) and 0<len(turn['answer'])<=16000,'问答内容无效')
+    if 'r' in d or 'q' in d:
+        check(type(d.get('r')) is int and type(d.get('q')) is int)
+        # Concurrent opens of the same question share the first successful result.
+        with locks[('tutor',d['q'])]:
+            return question_chat(d,message,turns)
+    check(message,'请输入问题')
+    check(engine.current,'请先在「连接 AI」配置模型')
+    return engine.tutor(None,message,turns)
 
 def memory_roster(c,run):
     return allrows(c,"""select n,q,seen,json_extract(data,'$.type') type
@@ -781,6 +911,7 @@ def session(d):
         else:
             ref=result or (disclosed(c,q) if i['shown'] and not exam else None)
         shuffled_choices(c,run,i,q,data,entering)
+        if ref:data['tutor_signature']=tutor_signature(q)
         if ref and q['type'] in TYPES[:2]:
             ref['letters']=grade.choice_key(ref['answer'],data['options'])
         if ref and q['type']==TYPES[2]:
@@ -833,6 +964,7 @@ def archive_deletion(c,b,kind,title,ids,files=()):
     bank=get(c,'banks',b)
     selected=' in (select value from json_each(?))'
     saved=dict(questions=allrows(c,'select * from questions where id'+selected,ids),
+               ai_explanations=allrows(c,'select * from ai_explanations where q'+selected,ids),
                last_edit=allrows(c,'select * from last_edit where q'+selected,ids),
                merged=allrows(c,'select * from merged where q'+selected+' or kept'+selected,ids,ids),
                items=allrows(c,'select * from items where q'+selected+' order by r,n',ids),
@@ -922,7 +1054,7 @@ def restore_deletion(c,entry):
             report['deleted_count']=max(0,report.get('deleted_count',0)-len(keys))
             c.execute('update files set report=? where id=?',(dump(report),fid))
     # A bank may have been merged into another one since this entry was created.
-    for table in ('banks','files','pages','questions','last_edit'):
+    for table in ('banks','files','pages','questions','last_edit','ai_explanations'):
         for row in saved.get(table,[]):
             if row.get('b') is not None:row['b']=b
             put(c,table,**row)
@@ -1134,6 +1266,7 @@ def api(op):
         with db() as c:known=subject_names(c,subject_library(c) if d.get('destination')=='subjects' else d.get('b'))
         return dict(labels=[subjects.infer(name,known=known)[0] for name in d['names']])
     if op=='connection':return engine.configure(d)
+    if op=='ai-chat':return ai_chat(d)
     if op=='region-text':return extract_region(d)
     if op=='suggest':
         with db() as c:

@@ -240,7 +240,7 @@ function feedback(ref,result){
  const v=result&&verdict(result.score)
  const note=result?.score==null?(result?.note===ref.status?'':result?.note):result.points?'AI 辅助核对，请对照原文复核。':''
  const closeBtn=!result&&!current.run.done&&!current.run.deadline?button('收起',"move('hide')",'x','plain'):''
- const headRow=title=>closeBtn?'<div class="row between"><h3>'+title+'</h3>'+closeBtn+'</div>':'<h3>'+title+'</h3>'
+ const headRow=title=>'<div class="row between wrap aiAnswerHead"><h3>'+title+'</h3><div class="row">'+solveButton()+closeBtn+'</div></div>'
  const roundAnswer=displayedAnswer(ref)
  const answerBlock=roundAnswer?headRow('正确答案（按当前顺序）')+roundAnswer+(ref.image?'<img class="original" src="'+ref.image+'">':''):(ref.answer||ref.image)?
   headRow(src?(ref.generated?'标准答案（知识点出题）':src.method=='自定义修改'?'自定义标准答案':'原文标准答案'):esc(ref.status))+answerText(ref.answer)+(ref.image?'<img class="original" title="点击放大查看" src="'+ref.image+'">':''):
@@ -380,7 +380,7 @@ function drawMemory({run,q,nav,ref},scrollTop){
  const answer=ref?'<div class="memoryAnswer"><div class="row between wrap"><h3>'+icon('book-open',18)+(roundAnswer?'正确答案（按当前顺序）':edited?'标准答案'+tag('已修改','blue'):'原文标准答案')+'</h3>'+
   '<div class="row wrap">'+layoutTool('edit',link('修改答案','openAnswerEditor()','pencil'))+layoutTool('options',optionLink(q))+
   layoutTool('reveal','<button id="memoryToggle" class="link" aria-controls="memoryAnswer" aria-expanded="true" onclick="toggleMemoryAnswer()">收起答案</button>')+'</div></div>'+
-  '<div id="memoryAnswer">'+(roundAnswer||answerText(ref.answer))+
+  '<div id="memoryAnswer">'+solveButton()+(roundAnswer||answerText(ref.answer))+
   (ref.image?'<img class="original" alt="答案图片" src="'+ref.image+'">':'')+
   (ref.analysis?'<h3>'+(edited?'解析 / 补充说明':'原文解析')+'</h3><pre>'+esc(ref.analysis)+'</pre>':'')+
   link(esc(file(src.file)?.name)+' · 第 '+src.page+' 页','viewAnswerSource()','file-search')+'</div></div>':
@@ -416,6 +416,7 @@ function draw(data){
   before.wrong=data.q.wrong
   updateNavCounts()
  }
+ retainTutor(current,data)
  current=data
  activeRunId=data.run.done?0:data.run.id
  const {run,q,nav,value,result,ref}=data,n=run.pos,total=nav.length,exam=!!run.deadline,live=exam&&!run.done

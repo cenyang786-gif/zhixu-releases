@@ -71,6 +71,8 @@ def init():
         create table if not exists pages(f int references files on delete cascade,p int,txt text,mode text,primary key(f,p));
         create table if not exists questions(id integer primary key autoincrement,b int references banks on delete cascade,f int references files on delete cascade,data text,fav int default 0,focus int default 0,wrong int default 0,master int default 0,streak int default 0,due int default 0);
         create table if not exists last_edit(q integer primary key references questions on delete cascade,data text);
+        create table if not exists ai_explanations(q integer primary key references questions on delete cascade,
+            signature text not null,data text not null);
         create table if not exists merged(q integer primary key references questions on delete cascade,kept integer references questions on delete cascade);
         create table if not exists runs(id integer primary key autoincrement,b int references banks on delete cascade,mode text,started int,deadline int,pos int default 0,done int default 0);
         create table if not exists items(r int references runs on delete cascade,n int,q int references questions on delete cascade,seen int default 0,marked int default 0,draft text default 'null',shown int default 0,result text,at int,primary key(r,n),unique(r,q));

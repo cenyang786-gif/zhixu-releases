@@ -256,6 +256,20 @@ def critique(q,user,pics=()):
     note="AI 按原答案的核心意思估分，允许不同表述" if short else "AI 辅助估分，非官方评分 · 请对照原文复核"
     return dict(score=obj['覆盖度'],note=note,points={k:obj.get(k,[]) for k in ['命中','遗漏','错误']})
 
+def tutor(question,message,turns,pictures=()):
+    payload=dict(题目=question,本次提问=message,之前的问答=turns)
+    obj=ask(load_prompt('assistant/tutor'),json.dumps(payload,ensure_ascii=False),pictures)
+    answer=obj.get('answer')
+    if not isinstance(answer,str) or not answer.strip() or len(answer)>16000:
+        raise CloudError('模型没有返回有效的解答，请重试')
+    result=dict(answer=answer.strip())
+    if not message and obj.get('mistake'):
+        mistake=obj['mistake']
+        if not isinstance(mistake,str) or len(mistake)>4000:
+            raise CloudError('模型返回的错因分析格式不正确，请重试')
+        result['mistake']=mistake.strip()
+    return result
+
 def generate_from_points(items,subject=''):
     task=load_prompt('generation/knowledge')
     payload=dict(学科=subject,知识点列表=items)
