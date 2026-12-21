@@ -100,6 +100,10 @@ with tempfile.TemporaryDirectory() as db:
             expect(p.locator('.option[data-grade=hit]')).to_contain_text('鼠标')
             expect(p.locator('#answerFlash')).to_have_count(0)
             expect(p.locator('.feedback.bad .pickCompare')).to_be_visible()
+            expect(p.locator('.feedback.bad .pickCompare>div')).to_have_count(2)
+            expect(p.locator('.option[data-grade=miss]')).to_have_attribute('data-marking','漏选')
+            assert p.locator('.feedback.bad .verdict svg path').count()==2
+            assert p.locator('#work').evaluate("el=>el.getAnimations({subtree:true}).every(a=>!a.animationName||a.animationName==='drawCross')")
             snap('wrong')
             press('r')
             expect(p.locator('#answerFlash')).to_have_count(0)

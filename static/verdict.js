@@ -3,7 +3,7 @@ function markAnswerOptions(){
  if(result.score==null||!ref?.letters||ref.status!=='已确认'||(run.deadline&&!run.done))return
  const picks=$$('#answers input[name=pick]')
  if(!picks.length)return
- const mine=[],right=[],extra=[],missing=[]
+ const mine=[],right=[]
  // value is the original key for grading. Only display the current screen key.
  for(const pick of picks){
   const valid=ref.letters.includes(pick.value),key=pick.dataset.letter
@@ -14,8 +14,6 @@ function markAnswerOptions(){
   option.dataset.grade=valid?(pick.checked?'hit':'miss'):'wrong'
   option.dataset.marking=valid?(pick.checked?'✓ 选对':pick.type==='radio'?'✓ 正确答案':'漏选'):'✕ 错选'
   pick.setAttribute('aria-description',option.dataset.marking)
-  if(valid&&!pick.checked)missing.push(key)
-  if(!valid&&pick.checked)extra.push(key)
  }
  if(!right.length||result.score===100)return
  const summary=document.createElement('div')
@@ -30,11 +28,13 @@ function markAnswerOptions(){
  }
  part('你的选择',mine,'userChoice')
  part('正确答案',right,'rightChoice')
- if(picks[0].type==='checkbox'){
-  if(extra.length)part('错选',extra,'userChoice')
-  if(missing.length)part('漏选',missing,'missedChoice')
+ const row=$('#work .feedback .verdict')
+ if(row){
+  const line=document.createElement('div')
+  line.className='verdictLine'
+  row.before(line)
+  line.append(row,summary)
  }
- $('.feedback .verdict')?.after(summary)
 }
 
 // Animate only the newly submitted answer. Rereading a question stays quiet.
@@ -42,7 +42,7 @@ function animateVerdict(){
  const {result,run}=current
  const row=$('#work .feedback .verdict')
  if(!row||!result||run.deadline)return
- const target=$('#work .feedback .pickCompare')||row
+ const target=row.closest('.verdictLine')||row
  // Keep the options on screen when bringing a long question's verdict into view.
  if(row.getBoundingClientRect().top<92)row.scrollIntoView({block:'center'})
  else if(target.getBoundingClientRect().bottom>innerHeight-60)

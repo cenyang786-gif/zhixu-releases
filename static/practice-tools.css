@@ -21,11 +21,10 @@
 }
 
 /* Inline answer comparison and verdict. */
-#work{--right:#087550;--wrong:#bc2839;--miss:#995105}
-[data-theme=dark] #work{--right:#72e4b8;--wrong:#ffabae;--miss:#ffcc7e}
+#work{--right:#087550;--wrong:#bc2839}
+[data-theme=dark] #work{--right:#72e4b8;--wrong:#ffabae}
 .option[data-grade=hit],.option[data-grade=miss]{--tone:var(--right)}
 .option[data-grade=wrong]{--tone:var(--wrong)}
-.option[data-grade=miss]:has(input[type=checkbox]){--tone:var(--miss)}
 #answers .option[data-grade]{color:var(--tone);background:color-mix(in srgb,var(--tone) 8%,var(--surface));border-color:color-mix(in srgb,var(--tone) 54%,var(--line))}
 #answers .option[data-grade] input{accent-color:var(--tone)}
 #answers .option[data-grade]::after{content:attr(data-marking);margin-left:auto;flex:none;font-size:13px;font-weight:600;padding:2px 8px;border-radius:6px;background:color-mix(in srgb,var(--tone) 11%,transparent)}
@@ -35,13 +34,28 @@
 .pickCompare b{font-size:18px;letter-spacing:.02em}
 .userChoice b{color:var(--wrong)}
 .rightChoice b{color:var(--right)}
-.missedChoice b{color:var(--miss)}
-.feedback .pickCompare{margin-top:12px;padding:10px 14px;background:var(--surface);border-radius:9px}
+/* In a correction, keep the emphasis on the answer rather than the panel. */
+#work:has(.feedback:is(.bad,.partial)) #answers .option[data-grade]{
+ color:var(--ink);background:var(--surface);border-color:var(--line)
+}
+#work:has(.feedback:is(.bad,.partial)) #answers .option[data-grade=wrong]{
+ background:color-mix(in srgb,var(--wrong) 5%,var(--surface));border-color:color-mix(in srgb,var(--wrong) 52%,var(--line))
+}
+#work:has(.feedback:is(.bad,.partial)) #answers .option[data-grade]::after{color:var(--tone);background:none;padding:0;font-weight:500}
+#work .feedback.bad{background:var(--soft);color:var(--ink);border-left:3px solid var(--signal)}
+#work .feedback.bad .verdict{color:var(--wrong)}
+.verdictLine{display:flex;align-items:center;flex-wrap:wrap;gap:8px 22px;scroll-margin-bottom:72px}
+#work .feedback.bad .verdict>span{width:26px;height:26px;background:color-mix(in srgb,var(--wrong) 12%,transparent);color:var(--wrong)}
+#work .feedback.bad .verdict svg{width:17px;height:17px}
+#work .verdictLine .verdict h3{font-size:17px}
+.verdictLine .pickCompare>div{color:var(--muted)}
+.verdictLine .pickCompare b{font-size:16px}
+.verdictLine+small{margin-top:10px}
 #practiceHints{margin-top:14px;line-height:1.7}
 .voiceTarget{font-weight:600;color:var(--blue)}
-.feedback .pickCompare,.feedback .verdict{scroll-margin-bottom:72px}
+.feedback .verdict{scroll-margin-bottom:72px}
 @media(prefers-reduced-motion:no-preference){
- .justGraded .feedback:has(.verdict){animation:resultArrive .28s ease-out}
+ .justGraded .feedback.good{animation:resultArrive .28s ease-out}
  .justGraded .feedback .verdict{position:relative;isolation:isolate}
  .justGraded .feedback.good .verdict::before{
   content:"";position:absolute;inset:-14px -12px;pointer-events:none;z-index:-1;border-radius:10px;
@@ -63,10 +77,10 @@
  }
  .victoryBurst i:nth-child(3n){background:#ffbb43;clip-path:polygon(50% 0,63% 36%,100% 50%,63% 64%,50% 100%,37% 64%,0 50%,37% 36%);width:13px;height:13px}
  .victoryBurst i:nth-child(3n+2){background:#54bafa;width:6px;height:6px;border-radius:50%}
- .justGraded .feedback.bad .verdict>span,.justGraded .option[data-grade=wrong]{animation:resultShake .42s ease-out}
- .justGraded .feedback:is(.bad,.partial) .pickCompare{animation:resultArrive .34s .09s ease-out backwards}
- .justGraded .rightChoice b,.justGraded .option[data-grade]::after{animation:resultCheck .46s .14s ease-out backwards}
- .justGraded .option[data-grade=hit],.justGraded .option[data-grade=miss]{animation:resultGlow .75s ease-out}
+ .justGraded .bad .verdict svg path{stroke-dasharray:24;animation:drawCross .18s ease-out backwards}
+ .justGraded .bad .verdict svg path:nth-of-type(2){animation-delay:.13s}
+ .justGraded:has(.feedback.good) .option[data-grade]::after{animation:resultCheck .46s .14s ease-out backwards}
+ .justGraded:has(.feedback.good) .option[data-grade=hit]{animation:resultGlow .75s ease-out}
 }
 @keyframes winSweep{from{background-position:100% 0}to{background-position:0 0}}
 @keyframes winRing{from{transform:scale(.9);opacity:.9}to{transform:scale(1.94);opacity:0}}
@@ -80,7 +94,7 @@
 }
 @keyframes resultArrive{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes resultCheck{0%{transform:scale(.45) rotate(-18deg)}60%{transform:scale(1.16)}100%{transform:none}}
-@keyframes resultShake{0%,100%{transform:none}20%,60%{transform:translateX(-5px)}40%,80%{transform:translateX(4px)}}
+@keyframes drawCross{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}
 @keyframes resultGlow{0%{box-shadow:0 0 0 0 var(--tone)}100%{box-shadow:0 0 0 7px transparent}}
 @media(max-width:540px){
  #answers .option[data-grade]::after{font-size:12px;padding:2px 5px}

@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后按提示重启，未显示重启按钮的旧版请退出再打开。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n- 去掉顶部答题弹窗。答对时在题目下方播放对勾和彩带动画，答错时原位提示错选、漏选和正确答案。\n- 填空、名词解释、简答、论述、计算、分析、编程等所有文字作答框支持语音输入。多空题先点要填的空，再点语音输入。Windows 在线听写需要麦克风和网络，提交前请核对文字。\n- 选答、提交和切题等快捷键提示统一放在题卡底部。'
+    notes+='\n\n- 精简答错反馈。答错时只在题目下方画出小红叉，去掉抖动、发光和标签弹跳，答对动画不变。\n- 错选、漏选标在对应选项旁，下方直接对照你的选择和正确答案。点「重做本题」可保留原答案修改。\n- 包含 1.4.8 的文字作答语音输入、题下反馈和题卡底部快捷键提示。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes
