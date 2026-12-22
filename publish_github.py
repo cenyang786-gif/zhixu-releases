@@ -12,7 +12,7 @@ def run(*args):
 
 def release_notes(folder):
     notes='首次安装请下载 Zhixu-Setup.exe。免安装版请下载 zhixu-windows-x64.zip。已有用户在「设置」中检查更新，下载后按提示重启，未显示重启按钮的旧版请退出再打开。手动升级前请备份 data 和 .env，安装时选择原程序目录。'
-    notes+='\n\n- 错题本、收藏夹、不会的题、已掌握、全部题目和学习记录都可直接背题。早期 1.5.0 用户请检查更新，升级后即可看到入口。\n- 练习模式、题目范围、顺序与乱序可分别设置，支持按当前错题背题。\n- 在「连接 AI」和「设置 → AI 服务」管理多套供应商，单独保存超时设置。助手可直接切换供应商的默认模型。\n- 改进操作确认窗口。感谢 Carrance-Carro 贡献 Gitee 合并请求 !4。'
+    notes+='\n\n- 支持按整个题库或单个学科导出 .zhixu 题库包，保留题目、选项、答案、解析和图片。\n- 在「我的题库」点「导入题库包」，核对学科和题数后直接练习，无需 AI。双方请升级至 1.5.2。\n- 题库包不含原始文件、作答记录、个人标记或 AI 配置。原有 Excel 导出功能保留。'
     for name in ['Zhixu-Setup.exe','zhixu-windows-x64.zip']:
         notes+='\n\n'+name+' SHA-256 '+hashlib.sha256((folder/name).read_bytes()).hexdigest()
     return notes

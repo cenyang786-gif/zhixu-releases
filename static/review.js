@@ -33,11 +33,12 @@ async function report(id){
  const r={issues:[],keys:[],detected:0,failed:0,ai:0,numbered:0,...await api('report',{f:id})}
  currentReport=r
  const qs=S.questions.filter(q=>q.file==id),count=qs.length,pendingRows=qs.filter(q=>q.review||q.status=='答案待确认')
- const title=head('导入报告',button(esc(f.subject),'editSubject('+id+')','pencil','subjectEdit')+(!pending(f)?button('重新解析','reparseFile()','refresh-cw')+button('删除资料','deleteFile('+id+')','trash-2','danger'):'')+button('回到题库',"go('bank/"+f.b+"')",'arrow-left')+sourceLink(id),tiny(esc(f.name)))
+ const title=head('导入报告',button(esc(f.subject),'editSubject('+id+')','pencil','subjectEdit')+(!pending(f)?(r.package?'':button('重新解析','reparseFile()','refresh-cw'))+button('删除资料','deleteFile('+id+')','trash-2','danger'):'')+button('回到题库',"go('bank/"+f.b+"')",'arrow-left')+sourceLink(id),tiny(esc(f.name)))
  if(pending(f)){main.innerHTML=title+card('正在处理',esc(f.state));paint();poll=setTimeout(()=>render(true),1800);return}
  if(r.error){main.innerHTML=title+card('解析失败',esc(r.error)+(r.log_path?'<p>请将以下 log 文件发送给开发者：</p><pre>'+esc(r.log_path)+'</pre>':''),button('重试','retry()'));paint();return}
  const diff=r.detected-count-(r.deleted_count||0)
  main.innerHTML=title+metrics([['scan-text','识别候选',r.detected,'编号行 '+r.numbered+' · AI 建议 '+r.ai+(r.generated?' · 知识点出题 '+r.generated:'')],['list-checks','已提取',count,'已分类 '+qs.filter(q=>q.type).length+' 题','green'],['link','已匹配',qs.filter(q=>q.status=='已确认').length,'暂无答案 '+qs.filter(q=>q.status=='暂无标准答案').length+' 题','violet'],['circle-alert','待确认',pendingRows.length,'AI 失败 '+r.failed+' 段 · 读取异常或空页 '+r.issues.filter(x=>x[1].includes('空页')).length,'orange']])+
+ (r.package?card('题库包直读',tiny('已按分享者保存的题目和答案直接导入，没有调用 AI。每题分为题目页和答案页。')):'')+
  (r.template?card('模板直读',tag('导入时已逐题核对 '+r.verified+' 题','green')+
   '<p>题干、选项和标准答案已按字段保存，跳过 '+r.skipped_examples+' 道未修改的示例。每题对应一页原文，未调用 AI。请自行核实原答案是否正确。</p>'):'')+
  healthCard(r.health||[])+

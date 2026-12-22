@@ -232,7 +232,7 @@ def match(c,b):
     original={}
     for i,q,subject in qs:
         q['candidates']=[a for a in q['candidates'] if a['method']!='题号匹配']
-        if q.get('template'):continue
+        if q.get('template') or q.get('package'):continue
         index.setdefault((subject,q['num']),[]).append(q)
         original.setdefault((q['file'],q['num']),[]).append(q)
     for f in fs:
@@ -260,7 +260,7 @@ def match(c,b):
                 q['candidates'].append(dict(a,uncertain=a['uncertain'] or len(choices)!=1 or a['file']!=q['file'] or bool(a['chapter'] and q['chapter'] and not same)))
         c.execute('update files set report=? where id=?',(dump(report),f['id']))
     for i,q,subject in qs:
-        if q.get('template'):continue
+        if q.get('template') or q.get('package'):continue
         src=q.get('source')
         if src and src['file']!=q['file'] and by_file.get(src['file'])!=subject:
             q.update(manual=False,review=True,status='答案待确认',answer='',analysis='',source=None)
@@ -521,6 +521,7 @@ def has_memory_answer(q):
     if (q.get('status')!='已确认' or q.get('review') or q.get('generated') or src.get('uncertain')
             or not src.get('file') or not src.get('page') or src.get('method') in ('知识点出题','AI 建议位置')):
         return False
+    if src.get('method')=='题库包':return bool(q.get('answer') or src.get('crop') or src.get('image'))
     edited=src.get('method')=='自定义修改' and 'original_answer' in src
     if not edited and (src.get('method')=='自定义修改' or src.get('image')):return False
     return bool((q.get('answer') or '').strip() or src.get('crop') or src.get('image'))

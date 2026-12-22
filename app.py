@@ -1,3 +1,4 @@
+import zipfile,zlib
 import os,random,io,re,base64,uuid,threading,sys,hashlib,tempfile,logging
 from collections import Counter,defaultdict
 from contextlib import ExitStack
@@ -334,6 +335,188 @@ def duplicate_groups(c,b,subject):
         if not normalized or q.get('crop'):continue
         groups[(r['subject'],q['type'],normalized)].append(dict(id=r['id'],f=r['f'],page=q['page'],answer=q.get('answer') or q.get('status'),body=body))
     return [g for g in groups.values() if len(g)>1]
+
+# Portable banks contain only current question content and referenced images.
+# Never restore database IDs, paths, settings, attempts or arbitrary archive members.
+PACK_LIMIT=400*1024**2
+PACK_TEXT=32*1024**2
+PACK_IMAGE=32*1024**2
+
+def pack_picture(raw):
+    try:
+        with Image.open(io.BytesIO(raw),formats=['PNG']) as im:
+            check(max(im.size)<=4096 and im.width*im.height<=8000000,'题库包中的图片尺寸过大')
+            clean=im.convert('RGBA' if 'A' in im.getbands() else 'RGB')
+            clean.info.clear()
+            return to_png(clean).read()
+    except (OSError,Image.DecompressionBombError) as exc:
+        raise ValueError('题库包的图片损坏或格式不正确') from exc
+
+def pack_name(value):
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]','_',value).strip(' .')[:80] or '知序题库'
+
+def pack_manifest(bank,rows):
+    raw=dump(dict(format='zhixu-bank',version=1,name=bank,questions=rows)).encode()
+    check(len(raw)<=PACK_TEXT,'题库文字超过 32 MB，请分学科导出')
+    return raw
+
+def validate_pack(rows):
+    check(isinstance(rows,list) and 1<=len(rows)<=20000,'题库包需包含 1 至 20000 道题')
+    images=set()
+    for n,row in enumerate(rows,1):
+        error=f'题库包第 {n} 题数据不完整或格式不正确'
+        check(isinstance(row,dict),error)
+        for k in ('subject','num','body','type','chapter','topic','answer','analysis','status','knowledge_source'):
+            v=row.get(k)
+            check(isinstance(v,str) and '\0' not in v and len(v)<=200000,error)
+        check(row['subject'] and subjects.clean(row['subject'])==row['subject'] and row['type'] in TYPES,error)
+        check(row['status'] in ('已确认','答案待确认','暂无标准答案'),error)
+        for k in ('review','generated','question_image','answer_image','attachment'):
+            check(type(row.get(k)) is bool,error)
+        check(row['body'].strip() or row['question_image'],error)
+        check(not row['attachment'] or row['answer_image'],error)
+        check(row['status']!='已确认' or row['answer'].strip() or row['answer_image'],error)
+        if row['question_image']:images.add(f'images/{2*n-1}.png')
+        if row['answer_image']:images.add(f'images/{2*n}.png')
+        opts=row.get('edited_options')
+        if opts is not None:
+            check(row['type'] in TYPES[:2] and isinstance(row.get('edited_stem'),str)
+                  and isinstance(opts,list) and 2<=len(opts)<=8
+                  and all(isinstance(o,str) and 0<len(o.strip())<=10000 for o in opts),error)
+        candidates=row.get('candidates')
+        check(isinstance(candidates,list) and len(candidates)<=200 and all(
+            isinstance(a,dict) and isinstance(a.get('answer'),str) and isinstance(a.get('analysis'),str)
+            for a in candidates),error)
+    return images
+
+@app.get('/bank-package/<int:b>')
+def export_bank_package(b):
+    subject=request.args.get('subject','')
+    out=tempfile.SpooledTemporaryFile(max_size=8*1024**2)
+    rows=[]
+    try:
+        with db() as c,zipfile.ZipFile(out,'w') as archive:
+            c.execute('begin')
+            name=subject or get(c,'banks',b)['name']
+            for item in listing(c,b):
+                if subject and item['subject']!=subject:continue
+                q=load(get(c,'questions',item['id'])['data'])
+                src=q.get('source') or {}
+                row={k:str(q.get(k) or '') for k in ('num','type','chapter','topic','answer','analysis','status','knowledge_source')}
+                row.update(subject=item['subject'] or '未分类',body=extract.display_body(q),
+                    review=bool(q.get('review')),generated=bool(q.get('generated')),
+                    candidates=[],attachment=bool(src.get('image')),question_image=bool(q.get('crop')),
+                    answer_image=bool(src.get('image') or src.get('crop')))
+                if 'edited_options' in q:
+                    row.update(edited_stem=q['edited_stem'],edited_options=q['edited_options'])
+                if q['status']=='答案待确认':
+                    row['candidates']=[dict(answer=a.get('answer') or '',analysis=a.get('analysis') or '') for a in q.get('candidates',[])]
+                rows.append(row)
+                for image_num,part in ((2*len(rows)-1,q),(2*len(rows),src)):
+                    if part is src and row['attachment']:
+                        check(IMG_NAME.fullmatch(str(src['image'])),'答案图片无效')
+                        path=ROOT/'answer_images'/src['image']
+                        check(path.is_file(),'有答案图片缺失，请先核对题目')
+                        raw=path.read_bytes()
+                    elif part.get('crop'):
+                        raw=base64.b64decode(crop_image(c,part['file'],part['page'],part['crop']).split(',',1)[1])
+                    else:continue
+                    archive.writestr(f'images/{image_num}.png',pack_picture(raw))
+                    check(out.tell()<PACK_LIMIT,'题库包过大，请分学科导出')
+            check(rows,'当前范围没有可导出的题目')
+            validate_pack(rows)
+            raw=pack_manifest(name,rows)
+            check(out.tell()+len(raw)<PACK_LIMIT,'题库包过大，请分学科导出')
+            archive.writestr('bank.json',raw,compress_type=zipfile.ZIP_DEFLATED)
+        out.seek(0)
+        return send_file(out,as_attachment=True,mimetype='application/octet-stream',
+                         download_name=pack_name(name)+'.zhixu')
+    except Exception:
+        out.close()
+        raise
+
+def read_pack(z):
+    entries=z.infolist()
+    check(1<=len(entries)<=40001 and sum(i.file_size for i in entries)<=PACK_LIMIT,'题库包内容过大')
+    names={i.filename for i in entries}
+    check(len(names)==len(entries) and 'bank.json' in names and z.getinfo('bank.json').file_size<=PACK_TEXT,'题库包目录不正确')
+    check(all(i.compress_type in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED) and not (i.flag_bits&1)
+              and i.file_size<=PACK_IMAGE for i in entries),'题库包包含不支持的文件')
+    data=load(z.read('bank.json'))
+    check(isinstance(data,dict) and data.get('format')=='zhixu-bank' and data.get('version')==1,'不支持此版本的题库包')
+    name=data.get('name')
+    check(isinstance(name,str) and name.strip() and len(name)<=1000 and '\0' not in name,'题库名称无效')
+    rows=data.get('questions')
+    images=validate_pack(rows)
+    pack_manifest(name,rows)  # Check UTF-8 and the normalized size before writing any files.
+    check(names==images|{'bank.json'},'题库包的图片缺失或包含多余文件')
+    return name,rows,images
+
+def install_pack(archive,rows,name):
+    # Rebuild a clean source per subject, with one question page and one answer page.
+    groups=defaultdict(list)
+    for n,row in enumerate(rows,1):groups[row['subject']].append((n,row))
+    with ExitStack() as rollback,db(True) as c:
+        b=put(c,'banks',name=name,time=now())
+        for subject,items in groups.items():
+            path=ROOT/(uuid.uuid4().hex+'.zhixu')
+            rollback.callback(path.unlink,missing_ok=True)
+            report=dict(package=True,detected=len(items),numbered=len(items),keys=[],issues=[],ai=0,failed=0)
+            pending=any(r['review'] or r['status']=='答案待确认' for _,r in items)
+            fid=put(c,'files',b=b,name=pack_name(subject)+'.zhixu',path=path.name,subject=subject,subject_reason='题库包',
+                    state='待核对' if pending else '已核对',checked=int(not pending),report=dump(report))
+            clean=[]
+            with zipfile.ZipFile(path,'x') as dest:
+                for index,(n,r) in enumerate(items,1):
+                    page_no=2*index-1
+                    q={k:r[k] for k in ('num','type','body','chapter','topic','answer','analysis','status','review','generated','knowledge_source')}
+                    if r.get('edited_options') is not None:
+                        q.update(edited_stem=r['edited_stem'],edited_options=r['edited_options'])
+                    candidates=[dict(answer=a['answer'],analysis=a['analysis']) for a in r['candidates']]
+                    clean.append(dict(q,subject=subject,candidates=candidates,question_image=r['question_image'],
+                                      answer_image=r['answer_image'],attachment=r['attachment']))
+                    q.update(file=fid,page=page_no,manual=True,package=True,source=None,
+                             candidates=[dict(a,file=fid,page=page_no+1,method='题库包候选',uncertain=True) for a in candidates])
+                    if r['answer'] or r['analysis'] or r['answer_image']:
+                        q['source']=dict(file=fid,page=page_no+1,method='题库包',answer=r['answer'],analysis=r['analysis'],uncertain=False)
+                    for off,key in enumerate(('question_image','answer_image')):
+                        text=r['body'] if not off else '\n'.join([r['answer'],r['analysis']]+[a['answer'] for a in candidates])
+                        put(c,'pages',f=fid,p=page_no+off,txt=text,mode='题库包图片' if r[key] else '题库包文字')
+                        if not r[key]:continue
+                        raw=pack_picture(archive.read(f'images/{2*n-1+off}.png'))
+                        dest.writestr(f'images/{page_no+off}.png',raw)
+                        if off and r['attachment']:
+                            folder=ROOT/'answer_images'
+                            folder.mkdir(exist_ok=True)
+                            image=uuid.uuid4().hex+'.png'
+                            rollback.callback(remove_answer_image,image)
+                            (folder/image).write_bytes(raw)
+                            q['source']['image']=image
+                        else:(q['source'] if off else q)['crop']=[0,0,1,1]
+                    put(c,'questions',b=b,f=fid,data=dump(q))
+                dest.writestr('bank.json',pack_manifest(subject,clean),compress_type=zipfile.ZIP_DEFLATED)
+            with path.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
+            c.execute('update files set sha256=? where id=?',(digest,fid))
+        c.commit()
+        rollback.pop_all()
+    return dict(b=b,count=len(rows))
+
+@app.post('/upload/bank-package')
+def import_bank_package():
+    upload=request.files.get('bank')
+    check(upload,'请选择 .zhixu 题库包')
+    try:
+        with zipfile.ZipFile(upload.stream) as archive:
+            name,rows,images=read_pack(archive)
+            if request.form.get('action')=='preview':
+                return dict(name=name,count=len(rows),subjects=dict(Counter(r['subject'] for r in rows)),
+                    images=len(images),confirmed=sum(r['status']=='已确认' for r in rows))
+            check(request.form.get('action')=='import','请确认导入题库包')
+            name=request.form.get('name','').strip()
+            check(name and len(name)<=1000 and '\0' not in name,'请输入题库名称')
+            return install_pack(archive,rows,name)
+    except (zipfile.BadZipFile,UnicodeError,RecursionError,RuntimeError,EOFError,zlib.error,json.JSONDecodeError) as exc:
+        raise ValueError('题库包损坏，请重新导出后再试') from exc
 
 @app.get('/export/<int:b>')
 def export_questions(b):
@@ -1347,6 +1530,7 @@ def api(op):
         return engine.suggest(q)
     if op=='session':return session(d)
     if op=='repair':
+        with db() as c:check(not get(c,'files',d['f'])['path'].endswith('.zhixu'),'题库包无需重新解析')
         with locks[('repair',d['f'])]:
             return repair_questions(d['f'])
     with db(op not in ['state','page','report','history','detail']) as c:
@@ -1421,12 +1605,16 @@ def api(op):
             return dict(b=b)
         if op=='page':
             pg=page(c,d['f'],d['p'])
-            pg['visual']=(ROOT/get(c,'files',d['f'])['path']).suffix in ['.jpg','.png','.jpeg'] or (ROOT/get(c,'files',d['f'])['path']).with_suffix('.pdf').exists()
+            path=ROOT/get(c,'files',d['f'])['path']
+            pg['visual']=pg['mode']=='题库包图片' or path.suffix in ['.jpg','.png','.jpeg'] or path.with_suffix('.pdf').exists()
             return pg
         if op=='report':
             f=get(c,'files',d['f'])
             report=load(f['report'])
-            if f['state'] in ('待核对','已核对'):report['health']=inspect_questions(c,f)[0]
+            if report.get('package'):
+                report['health']=[dict(id=row['id'],reasons=reasons,retry=False) for row in
+                  allrows(c,'select id,data from questions where f=?',f['id']) if (reasons:=health(load(row['data'])))]
+            elif f['state'] in ('待核对','已核对'):report['health']=inspect_questions(c,f)[0]
             return report
         if op=='detail':
             q=load(get(c,'questions',d['id'])['data'])
@@ -1516,6 +1704,7 @@ def api(op):
             return {}
         if op=='reparse':
             f=get(c,'files',d['f'])
+            check(not f['path'].endswith('.zhixu'),'题库包已直接导入，无需重新解析')
             check(f['state'] in ('待核对','已核对','解析失败'))
             c.execute("update files set state='排队中' where id=?",(d['f'],))
             pool.submit(reparse_file,d['f'])

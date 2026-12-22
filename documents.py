@@ -163,7 +163,7 @@ def template_rows(path):
 
 def region_text(path,num,rect):
     """Select glyph centres in the same rotated viewport as the preview."""
-    if path.suffix in ('.jpg','.jpeg','.png'):return ''
+    if path.suffix in ('.jpg','.jpeg','.png','.zhixu'):return ''
     pdf=path.with_suffix('.pdf')
     if not pdf.is_file():raise ValueError('此页没有原图，请从文字区选择答案')
     with pdf_lock,fitz.open(pdf) as doc:
@@ -183,6 +183,12 @@ def region_text(path,num,rect):
         return '\n'.join(lines)
 
 def preview(path,num):
+    if path.suffix=='.zhixu':
+        import zipfile
+        with zipfile.ZipFile(path) as archive:
+            try:raw=archive.read(f'images/{int(num)}.png')
+            except KeyError:raise ValueError('题库包此页没有图片') from None
+        return Image.open(io.BytesIO(raw)).convert('RGBA')
     if path.suffix in ('.jpg','.jpeg','.png'):
         return ImageOps.exif_transpose(Image.open(path)).convert("RGB")
     with pdf_lock,fitz.open(path.with_suffix('.pdf')) as doc:

@@ -521,3 +521,8 @@ body:has(dialog[open]) #updateNotice,.menu #updateNotice{display:none}
 @keyframes checkPop{0%{transform:scale(.65)}45%{transform:scale(1.24)}75%{transform:scale(.94)}100%{transform:none}}
 @keyframes flagWave{0%{transform:rotate(0)}28%{transform:rotate(-17deg)}55%{transform:rotate(13deg)}78%{transform:rotate(-6deg)}100%{transform:none}}
 @keyframes unmark{0%{transform:scale(1)}40%{transform:scale(.75)}100%{transform:scale(1)}}
+
+.packSummary{padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--soft);margin:16px 0;overflow-wrap:anywhere}
+.packSummary .row{margin-top:10px;gap:6px;max-height:170px;overflow:auto}
+#packStatus{font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+#packDrop{padding:22px 12px}

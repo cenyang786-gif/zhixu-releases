@@ -382,9 +382,105 @@ async function deleteFile(id){
  if(route=='report'&&bid==id)go('bank/'+res.b)
  else await render(true)
 }
+// Portable banks use a separate path from document extraction. No AI is called.
+function exportPackage(){
+ const id=bid,rows=pool(id)
+ if(!rows.length)return say('当前题库没有可导出的题目')
+ const subjects=unique(rows,'subject')
+ pop('导出题库包',field('导出范围',sel('packScope',subjects,filter.subject,'整个题库'))+
+  '<div class="packSummary" id="packSummary"></div>'+
+  tiny('包含题干、选项、答案、解析及题图和答案图。不会分享原始文档、学习记录、个人标记或 AI 配置。')+
+  '<p id="packStatus" role="status"></p><div class="actions">'+button('取消','modal.close()')+
+  '<button class="primary" id="packSave">'+icon('download')+'下载题库包</button></div>')
+ const scope=$('#packScope'),summary=$('#packSummary'),save=$('#packSave'),status=$('#packStatus')
+ scope.onchange=()=>{
+  const qs=rows.filter(q=>!scope.value||q.subject===scope.value)
+  summary.innerHTML='<b>'+esc(scope.value||bank(id).name)+'</b>'+tiny(unique(qs,'subject').length+' 门学科 · '+qs.length+' 道题 · '+qs.filter(q=>q.status==='已确认').length+' 道答案已确认')
+  status.textContent='接收方在知序 1.5.2 或更高版本的「我的题库」中选择「导入题库包」即可。'
+ }
+ scope.onchange()
+ save.onclick=async()=>{
+  save.disabled=scope.disabled=true
+  status.textContent='正在整理题目和图片…'
+  try{
+   const r=await fetch('/bank-package/'+id+'?subject='+encodeURIComponent(scope.value))
+   if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'无法生成题库包，请核对原件和图片')
+   const blob=await r.blob()
+   if(!save.isConnected||!modal.open)return
+   const a=document.createElement('a')
+   a.download=(scope.value||bank(id).name).replace(/[\\/:*?"<>|]/g,'_').slice(0,80)+'.zhixu'
+   a.href=URL.createObjectURL(blob)
+   a.click()
+   setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+   modal.close()
+   say('已发起下载，请将 .zhixu 文件分享给对方。')
+  }catch(e){status.textContent=e.message}
+  finally{save.disabled=scope.disabled=false}
+ }
+}
+function importPackage(){
+ pop('导入题库包','<div class="drop" id="packDrop">'+icon('package-open',32)+
+  '<b>拖放一个 .zhixu 文件到这里</b><button id="packChoose">选择题库包</button>'+
+  '<input type="file" hidden id="packFile" accept=".zhixu">'+tiny('直接读取题目和答案，不调用 AI')+'</div>'+
+  '<div id="packPreview"></div><p id="packStatus" role="status">将新建独立题库，不会覆盖现有题库和进度。</p>'+
+  '<div class="actions">'+button('取消','modal.close()')+
+  '<button class="primary" id="packStart" disabled>'+icon('upload')+'确认导入</button></div>')
+ const drop=$('#packDrop'),picker=$('#packFile'),preview=$('#packPreview'),start=$('#packStart'),status=$('#packStatus')
+ let selected
+ $('#packChoose').onclick=()=>picker.click()
+ function send(file,action,name=''){
+  const form=new FormData()
+  form.append('bank',file)
+  form.append('action',action)
+  form.append('name',name)
+  return api('bank-package',form)
+ }
+ async function read(files){
+  if(drop.inert)return
+  selected=null
+  start.disabled=true
+  preview.replaceChildren()
+  if(files.length!==1||!files[0].name.toLowerCase().endsWith('.zhixu'))return status.textContent='请选择一个由知序导出的 .zhixu 文件。'
+  const file=files[0]
+  if(file.size>410*1024*1024)return status.textContent='文件过大，请分学科导出。'
+  drop.inert=true
+  status.textContent='正在检查题库包…'
+  try{
+   const data=await send(file,'preview')
+   if(!modal.open||!preview.isConnected)return
+   let name=data.name,i=1
+   while(S.banks.some(b=>b.name===name))name=data.name+'（副本 '+i+++'）'
+   preview.innerHTML='<div class="packSummary"><b>'+esc(file.name)+'</b>'+tiny(data.count+' 道题 · '+data.images+' 张图片 · '+data.confirmed+' 道答案已确认')+
+    '<div class="row wrap">'+Object.entries(data.subjects).map(([k,n])=>tag(k+' · '+n,'blue')).join('')+'</div></div>'+
+    field('新题库名称',inp('packName',name))
+   status.textContent='只导入题目内容，学习进度从零开始。'
+   selected=file
+   start.disabled=false
+  }catch(e){status.textContent=e.message}
+  finally{drop.inert=false}
+ }
+ picker.onchange=()=>{read(picker.files);picker.value=''}
+ drop.ondragover=e=>e.preventDefault()
+ drop.ondrop=e=>{e.preventDefault();e.stopPropagation();read(e.dataTransfer.files)}
+ start.onclick=async()=>{
+  const name=$('#packName').value.trim()
+  if(!selected||!name)return status.textContent='请输入新题库名称'
+  status.textContent='正在保存题目和图片…'
+  modal.inert=true
+  const prevent=e=>e.preventDefault()
+  modal.addEventListener('cancel',prevent)
+  try{
+   const result=await send(selected,'import',name)
+   go('bank/'+result.b)
+   say('已导入 '+result.count+' 道题，可直接练习。')
+  }catch(e){status.textContent=e.message}
+  finally{modal.inert=false;modal.removeEventListener('cancel',prevent)}
+ }
+}
+
 function banks(){
  const subjects=subjectCardList(),rows=regularBanks()
- main.innerHTML=head('我的题库',button('背题模式','setup(0,memoryMode)','book-open')+trashButton()+button('新建题库','editBank()','plus')+primary('导入资料','upload()','upload'))+
+ main.innerHTML=head('我的题库',button('导入题库包','importPackage()','package-open')+button('背题模式','setup(0,memoryMode)','book-open')+trashButton()+button('新建题库','editBank()','plus')+primary('导入资料','upload()','upload'))+
   subjects+(!subjects||rows.length?card('全部题库 · '+rows.length,bankList(rows)):'')+
   card('资料与导入报告',fileList(S.files),batchButton(S.files))
 }
@@ -395,7 +491,7 @@ function bankPage(){
  const showFiles=S.files.filter(f=>f.b==bid&&(!filter.subject||filter.subject==f.subject||qs.some(q=>q.file==f.id)))
  main.innerHTML=head(esc(b.name),button('管理','editBank(bid)','settings-2')+button('添加资料','upload(bid)','plus')+primary('开始练习','setup(bid)','play'),tiny('我的题库 / '+esc(filter.subject||'全部学科')+' · '+qs.length+' 道题'))+courseCards(all)+
  metrics([['book-open','题库进度',pct(m.done,m.total),'已做 '+m.done+' · 未做 '+(m.total-m.done),'blue',"jumpBankLevel('未做')"],['check','累计答对',m.correct,'正确率 '+m.rate,'green',"go('history')"],['x','累计答错',m.errors,'错题本 '+m.wrong+' 题','orange',"goFiltered('wrong',{b:String(bid),subject:filter.subject||''})"],['award','已掌握',m.master,'查看本题库已掌握的题目','violet',"goFiltered('master',{b:String(bid),subject:filter.subject||''})"]])+
- '<div class="row wrap space">'+button('重复题对照','showDuplicates()','list-checks')+'<a class="btn" download href="/export/'+bid+'?subject='+encodeURIComponent(filter.subject||'')+'" title="仅导出文字，不含图片与学习记录">'+icon('download')+'导出纠错题库</a>'+button('全量练习',"setup(bid,'顺序全量')",'layers')+button('背题模式','setup(bid,memoryMode)','book-open')+button('智能复习',"setup(bid,'智能复习')",'brain')+button('模拟考试',"setup(bid,'模拟考试')",'timer')+button(filter.subject?'重置「'+esc(filter.subject)+'」进度':'重置题库进度',"resetBankProgress(bid,'"+esc(filter.subject||'')+"')",'rotate-ccw','danger')+'</div>'+
+ '<div class="row wrap space">'+button('重复题对照','showDuplicates()','list-checks')+button('导出题库包','exportPackage()','package')+'<a class="btn" download href="/export/'+bid+'?subject='+encodeURIComponent(filter.subject||'')+'" title="仅导出文字，不含图片与学习记录">'+icon('download')+'导出纠错题库</a>'+button('全量练习',"setup(bid,'顺序全量')",'layers')+button('背题模式','setup(bid,memoryMode)','book-open')+button('智能复习',"setup(bid,'智能复习')",'brain')+button('模拟考试',"setup(bid,'模拟考试')",'timer')+button(filter.subject?'重置「'+esc(filter.subject)+'」进度':'重置题库进度',"resetBankProgress(bid,filter.subject||'')",'rotate-ccw','danger')+'</div>'+
  (runs.length?card('继续上次练习',runList(runs.slice(0,4))):'')+card('题型分布与正确率',types(qs,bid),tiny('点击任意题型可直接专项练习'))+card('资料与导入报告',fileList(showFiles),batchButton(showFiles)||tiny('点击学科名可调整归类'))+card('题目列表','<div id="questions"></div>')
  listQuestions()
 }
@@ -892,7 +988,7 @@ function timeoutFields(prefs){
 function settings(quiet=false){
  if(quiet&&(providerDialog.open||decision.open))return
  const scroll=quiet&&$('.providerList')?.scrollTop
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.5.1'))+appearancePanel()+
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.5.2'))+appearancePanel()+
  profileList()+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+regularBanks().length+' 个题库 · '+(S.subjectLibrary?unique(pool(S.subjectLibrary),'subject').length:0)+' 门独立学科 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
