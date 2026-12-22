@@ -1,5 +1,5 @@
 import os,random,io,re,base64,uuid,threading,sys,hashlib,tempfile,logging
-from collections import defaultdict
+from collections import Counter,defaultdict
 from contextlib import ExitStack
 from urllib.parse import urlparse
 from PIL import Image,ImageOps
@@ -446,6 +446,13 @@ def edit_answer(c,d):
     return disclosed(c,q)
 
 MEMORY_MODE='背题模式'
+PRACTICE_SCOPES={
+    '全部题目':lambda q:True,'未做题目':lambda q:not q['attempts'],
+    '当前错题':lambda q:q['wrong'],'历史错题':lambda q:q['errors'],
+    '易错题':lambda q:q['frequent'],'收藏题目':lambda q:q['fav'],
+    '不会的题':lambda q:q['focus'],'不熟悉':lambda q:q['level']=='不熟悉',
+    '重点复习':lambda q:q['focus'] or q['frequent'],'已掌握':lambda q:q['master']
+}
 
 MEMORY_SOURCES={'all':None,'wrong':'wrong','favorites':'fav','focus':'focus',
                 'master':'master','frequent':'frequent','history':None,'record':None}
@@ -477,10 +484,18 @@ def list_memory_scope(c,d):
     return b,subject,scope,[q for q in scope if q['has_original']]
 
 def practice_scope(c,d):
-    if d['mode']==MEMORY_MODE and d.get('memory_source'):
+    mode=d['mode']
+    # List shortcuts and older clients still encode their selection in mode.
+    if 'scope' in d:
+        check(mode in ('普通练习',MEMORY_MODE,'智能复习','模拟考试') and not d.get('memory_source'))
+        if mode=='智能复习':
+            check(d['scope']=='智能筛选' and d.get('order')=='智能排序')
+        else:
+            check(isinstance(d['scope'],str) and d['scope'] in PRACTICE_SCOPES,'请选择练习范围')
+            check(d.get('order') in ('顺序','乱序'),'请选择题目排序')
+    if mode==MEMORY_MODE and d.get('memory_source'):
         return list_memory_scope(c,d)
     b=d['b']
-    mode=d['mode']
     mark={'收藏题目':'fav','不会的题':'focus','已掌握':'master','易错题':'frequent'}.get(mode)
     if mark and not b:
         b=None
@@ -505,29 +520,39 @@ def practice_scope(c,d):
         check(len(labels)<=1,'当前题库包含多门学科，请先选择学科')
         subject=next(iter(labels),'')
     if subject!='*':qs=[q for q in qs if q['subject']==subject]
-    filters={MEMORY_MODE:lambda q:q['has_original'],
-        '未做题目':lambda q:not q['attempts'],'错题重做':lambda q:q['wrong'],'历史错题':lambda q:q['errors'],
-        '不熟悉':lambda q:q['level']=='不熟悉','重点复习':lambda q:q['focus'] or q['frequent'],
-        '智能复习':lambda q:q['focus'] or q['frequent'] or (q['attempts'] and q['due']<=now())}
     if mode not in ('顺序全量','随机全量','错题优先全量'):
         for key in ('type','chapter','topic','id'):
             if d.get(key):qs=[q for q in qs if q[key]==d[key]]
     scope=qs
-    if mark:qs=[q for q in scope if q[mark]]
-    elif mode in filters:qs=list(filter(filters[mode],scope))
+    if mode=='智能复习':
+        due=now()
+        qs=[q for q in scope if q['focus'] or q['frequent'] or (q['attempts'] and q['due']<=due)]
+    else:
+        key=d.get('scope','当前错题' if mode=='错题重做' else mode)
+        if key in PRACTICE_SCOPES:qs=list(filter(PRACTICE_SCOPES[key],scope))
+        if mode==MEMORY_MODE:
+            # Only count missing original answers within the chosen range.
+            scope=qs
+            qs=[q for q in scope if q['has_original']]
     return b,subject,scope,qs
 
 def newrun(c,d):
     mode=d['mode']
-    # Keep one ordered snapshot across types. Chapter, topic and subject still
-    # constrain the entire session, including after switching back to all types.
+    # Count type shortcuts inside this scope. Memory keeps the full roster and
+    # switches views; graded sessions only store the selected questions.
     memory=mode==MEMORY_MODE
-    b,subject,scope,qs=practice_scope(c,dict(d,type='') if memory else d)
+    typed='scope' in d and mode in ('普通练习','智能复习')
+    b,subject,scope,qs=practice_scope(c,dict(d,type='') if memory or typed else d)
+    if typed:
+        type_counts=Counter(q['type'] for q in qs)
+        if d.get('type'):
+            qs=[q for q in qs if q['type']==d['type']]
+            scope=[q for q in scope if q['type']==d['type']]
     selected=(d.get('type') or '') if memory else ''
     if memory:
         check(any(not selected or q['type']==selected for q in qs),'当前范围没有已确认的原文答案，请调整筛选或核对导入报告。')
     if mode=='智能复习' and scope and not qs:
-        raise ValueError(f'当前范围共 {len(scope)} 题，没有到期或标记不会的题。可切换到「按条件练习」。')
+        raise ValueError(f'当前范围共 {len(scope)} 题，没有待复习的题。可切换到「普通练习」。')
     if mode in ('收藏题目','不会的题','已掌握','易错题'):
         check(qs,f'当前范围没有{mode}，请调整筛选条件')
     check(qs,'没有符合条件的题目')
@@ -539,20 +564,28 @@ def newrun(c,d):
         if previous and {q for q, in c.execute('select q from items where r=?',(previous[0],))}=={q['id'] for q in qs}:
             return dict(r=previous[0])
     deadline=0
-    if mode=='随机全量' or (d.get('random') and '全量' not in mode):random.shuffle(qs)
-    if mode=='错题优先全量':qs.sort(key=lambda q:(-q['frequent'],-q['wrong'],-q['mistakes']))
-    if mode in ('易错题','重点复习','错题重做') and not d.get('random'):
-        qs.sort(key=lambda q:(-q['frequent'],-q['mistakes']))
+    setup=None
+    if 'scope' in d:
+        setup={k:d[k] for k in ('scope','order','type','chapter','topic') if k in d}
+        if typed:setup['type_counts']=type_counts
+        if d['order']=='乱序':random.shuffle(qs)
+    else:
+        if mode=='随机全量' or (d.get('random') and '全量' not in mode):random.shuffle(qs)
+        if mode=='错题优先全量':qs.sort(key=lambda q:(-q['frequent'],-q['wrong'],-q['mistakes']))
+        if mode in ('易错题','重点复习','错题重做') and not d.get('random'):
+            qs.sort(key=lambda q:(-q['frequent'],-q['mistakes']))
     if mode=='智能复习':
         qs.sort(key=lambda q:(-q['frequent'],-q['mistakes'],-q['focus'],-q['wrong'],q['due']))
     if mode=='模拟考试':
         count=int(d['count'] or len(qs))
         minutes=int(d['minutes'])
         check(0<count<=len(qs) and 0<minutes<=1440,f'范围内共 {len(qs)} 题，请核对题量和时长')
+        if setup:setup.update(count=d['count'],minutes=minutes)
         qs=qs[:count]
         deadline=now()+minutes*60
     pos=next(i for i,q in enumerate(qs) if q['type']==selected) if selected else 0
     r=put(c,'runs',b=b,mode=mode,started=now(),deadline=deadline,subject=subject,pos=pos,
+          practice_setup=dump(setup) if setup else None,
           memory_view=dump(dict(type=selected,positions={},source=d.get('memory_source',''))) if memory else None,
           shuffle_options=int(d.get('shuffle_options') is True))
     c.executemany('insert into items(r,n,q) values (?,?,?)',((r,n,q['id']) for n,q in enumerate(qs)))
@@ -788,6 +821,7 @@ def run_history(c):
     runs=allrows(c,"""select runs.*,count(n) total,case when mode=? then sum(seen) else count(at) end completed
         from runs join items on r=id group by id order by id desc""",MEMORY_MODE)
     for run in runs:
+        if run['practice_setup']:run['practice_setup']=load(run['practice_setup'])
         view=run.pop('memory_view',None)
         info=load(view) if view else {}
         if info.get('source'):run['memory_source']=info['source']
@@ -953,6 +987,7 @@ def session(d):
         if ref and q['type']==TYPES[2]:
             truth=extract.truth_value(ref['answer'])
             if truth is not None:ref['letters']='正确' if truth else '错误'
+        if run['practice_setup']:run['practice_setup']=load(run['practice_setup'])
         return dict(run=run,q=data,nav=nav,value=load(i['draft']),result=result,ref=ref,now=now())
 
 
@@ -1284,7 +1319,7 @@ def api(op):
     if op=='range-preview':
         with db() as c:
             _,_,scope,qs=practice_scope(c,d)
-        return dict(total=len(scope),available=len(qs),attempted=sum(bool(q['attempts']) for q in scope))
+        return dict(total=len(scope),available=len(qs),attempted=sum(bool(q['attempts']) for q in scope),split_setup=True)
     if op=='appearance':
         theme,nav=d.get('theme'),d.get('nav')
         check(theme in ('light','dark') and nav in ('side','top'),'无效的外观设置')
@@ -1301,6 +1336,7 @@ def api(op):
     if op=='subject-preview':
         with db() as c:known=subject_names(c,subject_library(c) if d.get('destination')=='subjects' else d.get('b'))
         return dict(labels=[subjects.infer(name,known=known)[0] for name in d['names']])
+    if op=='ai-timeouts':return engine.save_timeouts(d)
     if op=='connection':return engine.configure(d)
     if op=='assistant-options':return engine.assistant_options(d)
     if op=='ai-chat':return ai_chat(d)

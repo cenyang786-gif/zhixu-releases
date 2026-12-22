@@ -141,8 +141,8 @@ with tempfile.TemporaryDirectory() as tmp:
             expect(feed).to_contain_text('解答 6')
             expect(feed.locator('.user')).to_have_count(0)
             assert len(calls)==20
-            page.on('dialog',lambda dialog:dialog.accept())
             click('重新解析')
+            page.locator('#decision .primary').click()
             expect(page.locator('#aiStatus')).to_contain_text('模拟重新解析失败')
             expect(feed).to_contain_text('解答 6')
             with app.db() as c:
@@ -196,6 +196,7 @@ with tempfile.TemporaryDirectory() as tmp:
             expect(feed).to_be_empty()
             assert len(calls)==22
             click('重新解析')
+            page.locator('#decision .primary').click()
             expect(feed).to_contain_text('解答 23')
             assert calls[-1]['题目']['原解析']=='更正原解析'
             assert len(calls)==23 and not errors,errors

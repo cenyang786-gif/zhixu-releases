@@ -141,7 +141,7 @@ async function previewSubjects(rows,remove){
  })
 }
 function scopedQuestions(qs,subject){return !subject||subject==='*'?qs:qs.filter(q=>q.subject===subject)}
-function setupSubjects(requested){
+function setupSubjects(requested,initial){
  const labels=unique(pool(Number($('#bank').value)),'subject')
  const found=labels.includes(requested)||requested==='*'
  const value=labels.length===1?labels[0]:found?requested:''
@@ -149,5 +149,5 @@ function setupSubjects(requested){
    (labels.length!=1?'<option value="">请选择一门学科</option>':'')+
    labels.map(s=>'<option value="'+esc(s)+'" '+(value==s?'selected':'')+'>'+esc(s)+' · '+pool(Number($('#bank').value)).filter(q=>q.subject==s).length+' 题</option>').join('')+
    (labels.length>1?'<option value="*" '+(value=='*'?'selected':'')+'>全部学科（混合练习）</option>':'')+'</select>')
- rangeFields()
+ rangeFields(false,initial)
 }

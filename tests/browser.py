@@ -21,7 +21,7 @@ with sync_playwright() as p:
             print(path,page.locator('h1').first.inner_text())
         def click(label):page.get_by_role('button',name=label,exact=True).first.click()
         click('开始练习')
-        click('开始')
+        page.locator('#startAction button').click()
         page.wait_for_selector('.option')
         page.screenshot(path='tests/practice.png')
         page.locator('.option').nth(0).click()

@@ -84,9 +84,9 @@ html[data-theme=dark]{
 [data-theme=dark] :is(input,select,textarea){background:var(--field)}
 [data-theme=dark] :is(input,select,textarea):focus{border-color:var(--blue);box-shadow:0 0 0 3px #458aff33}
 [data-theme=dark] input::placeholder,[data-theme=dark] textarea::placeholder{color:#93a4bf}
-[data-theme=dark] :is(nav button,.logo span,.metrics .row,label,.connectGrid p,.connectGrid label,.empty,.displayTools button,.displayRow button){color:var(--sub)}
+[data-theme=dark] :is(nav button,.logo span,.metrics .row,label,.empty,.displayTools button,.displayRow button){color:var(--sub)}
 [data-theme=dark] .logo span{border-color:var(--edge)}
-[data-theme=dark] :is(button,.btn):hover,[data-theme=dark] :is(.typeRow.clickable:hover,.connectionCard:hover,.connectionCard:focus-within,.runEntry:has(:checked)){color:var(--blue);background:var(--hover);border-color:var(--edge)}
+[data-theme=dark] :is(button,.btn):hover,[data-theme=dark] :is(.typeRow.clickable:hover,.runEntry:has(:checked)){color:var(--blue);background:var(--hover);border-color:var(--edge)}
 [data-theme=dark] :is(nav .active,.displayRow [aria-pressed=true],.selected,.numbers .filled,.aiQuick,.courseCard.chosen,.subjectEdit,#services .selected,.typePill.selected,.option:has(:checked),.resumeSide,.resumeBar,.drop.over){color:var(--blue);background:var(--chosen);border-color:var(--edge)}
 [data-theme=dark] :is(nav b,.tag,.typePill:not(.selected),.orderTools button,.bar){color:var(--sub);background:#26354a;border-color:#364960}
 [data-theme=dark] nav button:not(.active):not(:hover){background:transparent}
@@ -121,12 +121,55 @@ html[data-theme=dark]{
 [data-theme=dark] .markActions button:is(:hover,[aria-pressed=true]){color:var(--accent);background:var(--tint);border-color:var(--edge)}
 
 
-.rangeFooter{display:flex;gap:10px;align-items:center;justify-content:space-between;position:sticky;bottom:-1px;padding:14px 0 4px;background:var(--surface);border-top:1px solid var(--line)}
+.practiceDialog[open]{display:flex;flex-direction:column;width:min(560px,94vw);padding:0;overflow:hidden;background:var(--surface);--inset:24px}
+.practiceDialog>.between,.rangeFooter{flex:none;padding:12px var(--inset)}
+.practiceDialog>.between{border-bottom:1px solid var(--line)}
+.practiceDialog>.between button{width:44px;height:44px;margin:-4px -10px -4px 0}
+#practiceSetup{overflow:auto;overscroll-behavior:contain;padding:16px var(--inset);scrollbar-width:thin}
+#practiceSetup [hidden]{display:none}
+#practiceSetup label{margin:0;min-width:0;font-size:14px}
+#practiceSetup label:not(.row):has(select),#questionOrder{display:grid;grid-template-columns:80px minmax(0,1fr);align-items:center;gap:10px}
+#practiceSetup select,#practiceSetup input[type=number]{margin:0;min-height:44px}
+#subjectSetup,#manualRange,#questionOrder,#ranges label,#practiceHint:not(:empty),.shuffleSetting{margin-top:12px}
+#practiceSetup .shuffleSetting{margin-top:8px;min-height:44px;cursor:pointer;width:fit-content}
+.practiceSegments{border:0;min-width:0;padding:0;margin:0}
+.practiceSegments legend{padding:0;color:var(--sub,#47556c)}
+#mode{margin-top:14px}
+#mode legend{margin-bottom:7px}
+#questionOrder legend{float:left}
+.practiceSegments>div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--soft);padding:4px;gap:4px;border-radius:12px;border:1px solid var(--line)}
+#questionOrder>div{grid-template-columns:repeat(2,minmax(0,1fr))}
+.practiceSegments label{position:relative;cursor:pointer}
+.practiceSegments input[type=radio]{position:absolute;opacity:0;inset:0;width:100%;height:100%;cursor:pointer}
+.practiceSegments span{display:flex;align-items:center;justify-content:center;text-align:center;min-height:44px;border:1px solid transparent;border-radius:9px}
+.practiceSegments label:hover span{color:var(--blue)}
+.practiceSegments input:checked+span{background:var(--chosen,#edf4ff);color:var(--blue);font-weight:600;border-color:var(--edge,#bcd2fd)}
+.practiceSegments input:focus-visible+span{outline:2px solid var(--blue);outline-offset:1px}
+#examFields{display:flex;gap:14px;margin-top:12px}
+#examFields input[type=number]{margin-top:6px}
+#ranges:not(:empty){border-top:1px solid var(--line);margin-top:18px}
+#ranges h3{font-size:15px}
+#ranges>label:has(select){margin-top:10px}
+#practiceHint p{margin-bottom:0}
+.rangeFooter{display:flex;gap:10px;align-items:center;justify-content:space-between;border-top:1px solid var(--line)}
+.rangeFooter button{min-height:44px}
 #rangeInfo{flex:1;min-width:0;font-size:14px}
 #rangeInfo b{color:var(--blue)}
 #rangeInfo small{margin-top:4px;line-height:1.55;font-size:12px}
 #startAction button{white-space:nowrap}
-@media(max-width:500px){.rangeFooter{align-items:stretch;flex-direction:column}#startAction button{width:100%}}
+@media(max-width:500px){
+ .practiceDialog[open]{--inset:15px}
+ .practiceSegments>div{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #practiceSetup label:not(.row):has(select),#questionOrder{grid-template-columns:66px minmax(0,1fr);gap:6px}
+ .rangeFooter{align-items:stretch;flex-direction:column}
+ #startAction:not(:empty){flex:1}
+ #startAction button{width:100%;white-space:normal}
+}
+@media(max-height:500px){
+ .practiceDialog>.between,.rangeFooter{padding-block:6px}
+ .rangeFooter{flex-direction:row;align-items:center}
+ .rangeFooter button{padding-inline:8px}
+}
 
 .choiceEditor{margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:12px}
 .choiceEditor summary{font-weight:650;cursor:pointer}

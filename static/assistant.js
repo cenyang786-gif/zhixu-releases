@@ -102,8 +102,8 @@ function updateComposer(){
   aiStatus.append(retry)
  }else if(chat.stale)aiStatus.textContent='题目或参考答案已修改，请重新解析。'
 }
-aiRefresh.onclick=()=>{
- if(confirm('将再次调用模型，可能产生费用。成功后替换本题解析并清除临时追问，继续吗？'))sendChat('',true)
+aiRefresh.onclick=async()=>{
+ if(await askUser('将再次调用模型，可能产生费用。成功后替换本题解析并清除临时追问，继续吗？','重新解析'))sendChat('',true)
 }
 async function sendChat(message,refresh=false){
  const chat=activeChat

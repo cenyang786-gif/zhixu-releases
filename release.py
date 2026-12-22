@@ -44,7 +44,9 @@ def main():
     # The 1.3.14 launcher adds optional local error reporting only. Its
     # service protocol, interpreter and dependencies still match 1.3.13.
     # Pin this exact fingerprint so further runtime changes require review.
-    if cfg['runtime']=='dd8f9d0769f65464bde7249ad198dbb8350fed823426485f66e0bc52e700ae9f':
+    # 1.5.1 changes only the --smoke path to open the new provider dialog.
+    if cfg['runtime'] in ('dd8f9d0769f65464bde7249ad198dbb8350fed823426485f66e0bc52e700ae9f',
+                          'c881266569d2a09b1b32ee979fd9e545fe61417024e5024503defc039ab8145e'):
         cfg['runtime']='ef0e45844019507fa4e3fa5a64babb291aa017066aac7da4dcbd795eabb546cf'
     Path(updates.CONFIG).write_text(json.dumps(cfg,indent=2),encoding='utf8')
     subprocess.run([sys.executable,'-B','bundle.py','--build-exe','--zip'],check=True)

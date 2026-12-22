@@ -164,8 +164,8 @@ with tempfile.TemporaryDirectory() as folder:
         click('保存答案')
         expect(page.locator('#memoryAnswer pre')).to_have_text('对')
         expect(page.locator('#memoryAnswer img')).to_have_count(0)
-        page.once('dialog',lambda dlg:dlg.accept())
         click('完成本轮')
+        page.locator('#decision .primary').click()
         expect(page.locator('.courseCard.chosen')).to_contain_text('数学')
         assert not errors,errors
         br.close()

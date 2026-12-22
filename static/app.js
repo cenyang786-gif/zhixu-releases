@@ -137,6 +137,26 @@ async function api(op,data={}){
 }
 window.addEventListener('unhandledrejection',e=>{if(!e.reason?.apiError)void reportFrontendError('script-error');say(e.reason?.message||'请求失败');console.error(e.reason)})
 window.addEventListener('error',()=>void reportFrontendError('script-error'))
+const decision=$('#decision'),providerDialog=$('#providerDialog')
+function askUser(message,action='确定',title='请确认',textEntry=false){
+ if(decision.open)return Promise.resolve(false)
+ const input=decision.querySelector('input')
+ $('#decisionTitle').textContent=title
+ $('#decisionText').textContent=message
+ decision.querySelector('.primary').textContent=action
+ input.hidden=!textEntry
+ input.value=''
+ decision.returnValue=''
+ return new Promise(resolve=>{
+  decision.addEventListener('close',()=>{
+   const accepted=decision.returnValue==='ok'
+   resolve(textEntry?(accepted?input.value:null):accepted)
+   input.value=''
+  },{once:true})
+  decision.showModal()
+  ;(textEntry?input:decision.querySelector('button')).focus()
+ })
+}
 function pop(title,html,wide=false){
  modal.className=wide?'wide':''
  modal.innerHTML='<div class="row between"><h2>'+title+'</h2>'+button('','modal.close()','x','plain')+'</div>'+html
@@ -157,7 +177,7 @@ function activeRun(){
 function resumeBanner(){
  const r=activeRun()
  if(!r||route=='practice')return ''
- const label=(r.subject&&r.subject!='*'?r.subject:'全部学科')+' · '+r.mode
+ const label=(r.subject&&r.subject!='*'?r.subject:'全部学科')+' · '+practiceLabel(r)
  return '<div class="resumeBar"><div class="row grow"><span class="liveDot"></span><div class="grow"><b>正在'+(r.mode===memoryMode?'背题':r.deadline?'考试':'做题')+' · '+esc(label)+'</b>'+tiny(esc(runTitle(r)||'')+' · 第 '+(r.pos+1)+' / '+r.total+' 题（'+(r.mode===memoryMode?'已看':'已答')+' '+r.completed+' 题）')+'</div></div>'+primary(r.mode===memoryMode?'返回背题':'返回做题',"go('practice/"+r.id+"')",'arrow-left')+'</div>'
 }
 function head(title,actions='',sub=''){
@@ -237,6 +257,8 @@ function init(){
  window.addEventListener('focus',resumeUpdateCheck)
  document.addEventListener('visibilitychange',resumeUpdateCheck)
  window.addEventListener('hashchange',()=>{
+  if(decision.open)decision.close('cancel')
+  if(providerDialog.open)providerDialog.close()
   if(route==='practice'){clearTimeout(autoSave);if(!savedBeforeNavigation)cache()}
   savedBeforeNavigation=false
   render()
@@ -304,7 +326,7 @@ async function render(quiet=false){
  else if(route=='banks')banks()
  else if(route=='history')historyPage()
  else if(route=='ai')connectionPage()
- else if(route=='settings')settings()
+ else if(route=='settings')settings(quiet)
  else if(['all','wrong','favorites','focus','master','frequent'].includes(route))questionPage()
  else return go('home')
  if(seq!==renderId)return
@@ -342,7 +364,7 @@ function bankList(rows){
  if(!rows.length&&S.subjectLibrary&&pool(S.subjectLibrary).length)return ''
  return rows.length?rows.map((b,i)=>{const m=stats(pool(b.id));return '<button class="list" onclick="go(\'bank/'+b.id+'\')">'+badge('book-open',['blue','green','violet','orange'][i%4])+'<div class="grow"><b>'+esc(b.name)+'</b>'+bankSubjects(pool(b.id))+tiny('已完成 '+m.done+' / '+m.total+' 题　正确率 '+m.rate)+progress(m.done,m.total)+'</div>'+icon('chevron-right')+'</button>'}).join(''):empty('还没有题库','folder-open',link('新建题库','editBank()','plus'))
 }
-function runList(rows){return rows.map(r=>'<button class="list" onclick="go(\'practice/'+r.id+'\')"><div class="grow"><b>'+esc(runTitle(r))+'</b>'+tiny((r.subject&&r.subject!='*'?esc(r.subject):'全部学科')+' · '+esc(r.mode+(r.memory_type?' · '+r.memory_type:''))+' · '+date(r.started)+' · '+(r.mode===memoryMode?'已看 ':'')+r.completed+'/'+r.total+' 题')+'</div>'+tag(r.done?(r.deadline?'考试报告':r.completed<r.total?'已结束':'已完成'):'继续','blue')+'</button>').join('')||empty('暂无练习记录')}
+function runList(rows){return rows.map(r=>'<button class="list" onclick="go(\'practice/'+r.id+'\')"><div class="grow"><b>'+esc(runTitle(r))+'</b>'+tiny((r.subject&&r.subject!='*'?esc(r.subject):'全部学科')+' · '+esc(practiceLabel(r)+(r.memory_type?' · '+r.memory_type:''))+' · '+date(r.started)+' · '+(r.mode===memoryMode?'已看 ':'')+r.completed+'/'+r.total+' 题')+'</div>'+tag(r.done?(r.deadline?'考试报告':r.completed<r.total?'已结束':'已完成'):'继续','blue')+'</button>').join('')||empty('暂无练习记录')}
 function fileAlerts(){
  const count=S.files.filter(f=>!f.checked).length
  return count?'<div class="notice row between"><span>'+count+' 份资料正在解析或等待核对</span>'+link('查看导入报告',"go('banks')",'arrow-right')+'</div>':''
@@ -354,7 +376,7 @@ async function deleteFile(id){
  if(!Array.isArray(S.trash))return say('请先重启知序，启用回收站后再删除。')
  const f=file(id)
  if(!f)return
- if(!confirm('将资料「'+f.name+'」及其题目、相关作答记录移入回收站？可以从「我的题库」恢复。'))return
+ if(!await askUser('将资料「'+f.name+'」及其题目、相关作答记录移入回收站？可以从「我的题库」恢复。','移入回收站'))return
  const res=await api('delete-file',{f:id})
  notifyDeletion(res.trashId)
  if(route=='report'&&bid==id)go('bank/'+res.b)
@@ -459,7 +481,7 @@ async function previewDeletion(scope,btn){
 }
 async function resetBankProgress(b,subject=''){
  const label=subject?'学科「'+subject+'」':'整个题库「'+(bank(b)?.name||'')+'」'
- if(!confirm('确认重置'+label+'的所有刷题进度与作答记录？\n（原始资料、题目、自定义答案和收藏夹均会保留）'))return
+ if(!await askUser('确认重置'+label+'的所有刷题进度与作答记录？\n（原始资料、题目、自定义答案和收藏夹均会保留）','重置进度'))return
  await api('reset-bank',{b,subject})
  activeRunId=0
  modal.close()
@@ -469,8 +491,8 @@ async function resetBankProgress(b,subject=''){
 async function saveBank(act){
  if(act==='delete'&&!Array.isArray(S.trash))return say('请先重启知序，启用回收站后再删除。')
  const dest=Number($('#dest')?.value)
- if(act=='merge'&&(!dest||!confirm('将资料、题目和学习记录合并到所选题库？')))return
- if(act=='delete'&&!confirm('将整个题库「'+bank(bid).name+'」及其全部资料、题目和记录移入回收站？\n只删几道题请点取消，使用「批量选择题目」。'))return
+ if(act=='merge'&&(!dest||!await askUser('将资料、题目和学习记录合并到所选题库？','合并题库')))return
+ if(act=='delete'&&!await askUser('将整个题库「'+bank(bid).name+'」及其全部资料、题目和记录移入回收站？\n只删几道题请点取消，使用「批量选择题目」。','移入回收站'))return
  const b=await api('bank',{act,b:bid,dest,name:$('#bankName').value})
  if(act==='delete')notifyDeletion(b.trashId)
  go(act=='delete'?'banks':'bank/'+b.b)
@@ -838,7 +860,7 @@ function requestDeleteRuns(id){
  if(!rows.length)return
  const pendingCount=rows.filter(r=>!r.done).length
  const title=rows.length===S.runs.length&&rows.length>1?'清空全部学习记录？':'删除 '+rows.length+' 条学习记录？'
- const details=rows.length===1?'<p>'+esc(runTitle(rows[0]))+' · '+esc(rows[0].mode)+' · '+date(rows[0].started)+'</p>':''
+ const details=rows.length===1?'<p>'+esc(runTitle(rows[0]))+' · '+esc(practiceLabel(rows[0]))+' · '+date(rows[0].started)+'</p>':''
  pop(title,details+'<p>'+(pendingCount?'包含 '+pendingCount+' 条未完成的练习或考试。':'')+'将删除所选记录的作答和进度，并重新统计成绩和错题。题库、原文件和收藏会保留。删除后无法撤销。</p><div class="actions">'+button('取消','modal.close()')+'<button class="deleteConfirm">确认删除</button></div>')
  $('.deleteConfirm').onclick=async function(){
   this.disabled=true
@@ -862,10 +884,19 @@ function historyPage(){
  main.innerHTML=head('学习记录',memoryButton())+card('练习与考试',(rows||empty('暂无练习记录'))+(ids.size>25?pager(ids.size,'historyPage();paint()'):''),tools)+card('最近作答',logList(S.history.slice(0,50)))
  syncRunChecks()
 }
-function settings(){
- main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.5.0'))+appearancePanel()+'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>AI 服务</h2>'+button(S.connection.configured?'编辑连接':'连接 AI',"event.stopPropagation();go('ai')",'unplug')+'</div>'+connectionInfo()+'</section>'+
+function timeoutFields(prefs){
+ return '<div class="row wrap timeoutFields">'+
+ field('连接超时（秒）','<input id="connectTimeout" type="number" min="1" max="120" required inputmode="numeric" value="'+esc(prefs?.connect_timeout??10)+'">'+tiny('等待建立连接，1–120 秒'))+
+ field('读取超时（秒）','<input id="readTimeout" type="number" min="1" max="600" required inputmode="numeric" value="'+esc(prefs?.read_timeout??90)+'">'+tiny('等待接收数据，1–600 秒'))+'</div>'
+}
+function settings(quiet=false){
+ if(quiet&&(providerDialog.open||decision.open))return
+ const scroll=quiet&&$('.providerList')?.scrollTop
+ main.innerHTML=head('设置','',tiny('知序刷题 · Windows 桌面版 1.5.1'))+appearancePanel()+
+ profileList()+
  card('软件更新','<div id="updateBox">正在读取版本信息…</div>')+
  card('本地数据','<p>'+regularBanks().length+' 个题库 · '+(S.subjectLibrary?unique(pool(S.subjectLibrary),'subject').length:0)+' 门独立学科 · '+S.files.length+' 份资料 · '+S.history.length+' 条作答记录</p><p>新版本首次启动时会先把已有题库和学习记录备份到 data/backups。完整备份请退出软件后复制整个 data 文件夹，包含原始资料和图片。</p>'+tiny('错题可立即复习，连续答对 3 次标为已掌握。正确率按已判定的作答次数计算，部分正确计入未完全正确。'))
+ if(scroll&&$('.providerList'))$('.providerList').scrollTop=scroll
  updatePanel('state')
 }
 let transferId="",cancelling=false
@@ -884,7 +915,7 @@ function openUpdateNotice(){
  $('#updateNotice .primary')?.focus({preventScroll:true})
 }
 function canRestart(){
- if(busy||modal.open||importDraft||supportDialog.open||route==='ai')return '请先保存当前输入并完成操作，再到设置中重启。'
+ if(busy||modal.open||providerDialog.open||decision.open||importDraft||supportDialog.open||route==='ai')return '请先保存当前输入并完成操作，再到设置中重启。'
  if(S.files.some(pending))return '正在导入资料，请完成后再重启。'
  if(S.runs.some(r=>!r.done&&r.deadline>Date.now()/1000))return '模拟考试还在进行，请交卷后再重启。'
  return ''
@@ -1154,105 +1185,111 @@ const providers=[
  ['Gemini','https://generativelanguage.googleapis.com/v1beta/openai/chat/completions','chat','',true,'https://aistudio.google.com/apikey'],
  ['自定义接口','','chat','',false,'']
 ]
-function connectionInfo(){
- const a=S.connection
- return '<div class="row">'+badge('cloud')+'<div><b>'+esc(a.configured?a.model:'尚未连接云端模型')+'</b>'+tiny(a.configured?esc(new URL(a.url).host):'连接后可使用智能识别和主观题批改')+'</div></div>'
+let editingProvider='',editorConfig,providerBusy=false
+function providerLabel(c){
+ return c.name||providers.find(row=>row[1]===c.url)?.[0]||new URL(c.url).host
 }
-let editingProvider=''
 function profileList(){
- const profiles=S.connection.profiles||[]
- return card('助手供应商',tiny('切换助手模型不会改变导入与批改使用的默认连接。')+
-  profiles.map((p,i)=>'<div class="providerRow"><b>'+esc(p.name)+'</b>'+tiny(esc(new URL(p.url).host)+' · '+esc(p.model)+(p.remember?'':' · 仅本次'))+
-   '<div class="row wrap">'+button('编辑','editProvider('+i+')','pencil','link')+
-   button('设为默认','manageProvider('+i+',true)','','link')+button('移除','manageProvider('+i+',false)','','link danger')+'</div></div>').join('')+
-  (S.remote?button('添加供应商','editProvider()','plus'):'<p>可先建立默认连接，或将已有供应商设为默认。</p>'))
-}
-async function manageProvider(i,makeDefault){
- if($('.connectGrid section').inert)return
- const p=S.connection.profiles[i]
- if(!confirm(makeDefault?'使用「'+p.name+'」作为导入、批改和助手的默认连接？原连接会保留。':'移除「'+p.name+'」和它保存的密钥？'))return
- const reply=await api('connection',{action:makeDefault?'default':'remove',provider:p.id})
- S.connection=reply;S.remote=reply.configured;S.vision=reply.vision
- if(route==='ai'){connectionPage();paint()}
-}
-function editProvider(i){
- if($('.connectGrid section').inert)return
- const p=S.connection.profiles[i]
- editingProvider=p?.id||'new'
- $('#providerName').parentElement.hidden=false
- $('#providerName').value=p?.name||''
- $('#disconnectDefault')?.setAttribute('hidden','')
- $('#cancelProvider').hidden=false
- const idx=p?providers.findIndex(row=>row[1]===p.url):4
- preset(idx<0?4:idx,!!p)
- if(!p){
-  $('#connectTimeout').value=10
-  $('#readTimeout').value=90
- }
- $('#editorTitle').textContent=p?'编辑供应商':'添加供应商'
- $('#remember').checked=p?.remember??true
- $('#providerName').focus()
-}
-function editingConnection(){
- return editingProvider?S.connection.profiles.find(p=>p.id===editingProvider):S.connection
-}
-function editConnection(){
  const c=S.connection
- if(route!=='ai')return go('ai')
- if($('.connectGrid section').inert)return
- editingProvider=''
- $('#providerName').parentElement.hidden=true
- $('#disconnectDefault')?.removeAttribute('hidden')
- $('#cancelProvider').hidden=true
- const i=providers.findIndex(p=>p[1]===c.url)
- preset(i<0?4:i,true)
- $('#remember').checked=c.remember
- $('#keyInput').nextElementSibling.innerHTML=icon('eye')
- $('#editorTitle').textContent='编辑当前连接'
- $('#connectionResult').textContent='已载入当前连接。修改后请点击「验证并保存」。'
- const input=$('#modelId')
- input.focus();input.select()
- input.scrollIntoView({block:'center'})
+ if(!c.providerEditor)return card('AI 服务',tiny('当前服务版本较旧，请完全退出并重新启动知序后再设置 AI 服务。'))
+ const items=c.configured?[c,...c.profiles]:c.profiles
+ const rows=items.map(p=>{
+  const active=p===c,name=providerLabel(p),id=esc(p.id||'')
+  return '<li class="providerRow'+(active?' inUse':'')+'" data-provider="'+id+'">'+
+   '<span class="providerIcon" aria-hidden="true">'+esc([...name][0].toUpperCase())+'</span>'+
+   '<div class="grow"><div class="providerName"><b title="'+esc(name)+'">'+esc(name)+'</b>'+
+   (active?tag('使用中','blue'):'')+(!p.remember?tag('仅本次'):'')+(active&&c.status==='连接异常'?tag(c.status,'red'):'')+'</div>'+
+   '<small title="'+esc(p.url)+'">'+esc(p.url)+'</small></div>'+
+   '<div class="providerModel" title="'+esc(p.model)+'">'+icon('box',16)+'<bdi>'+esc(p.model)+'</bdi></div>'+
+   '<div class="row providerActions">'+(active?'':button('使用','manageProvider(this,true)','check'))+
+   button('编辑','editProvider(this)','pencil')+button(active?'断开':'移除','manageProvider(this,false)',active?'unlink':'trash-2','link danger')+'</div></li>'
+ }).join('')
+ const title='AI 服务'+(items.length?' '+tag(items.length+' 家'):'')
+ return card(title,(rows?'<ul class="providerList" aria-label="AI 供应商" tabindex="0">'+rows+'</ul>':tiny('尚未连接。添加供应商后，可使用 AI 解题、识别与批改。'))+
+  (rows?tiny('点击「使用」切换默认供应商和模型。仅在助手中切换，不影响导入和批改。'):''),
+  button('添加供应商','editProvider()','plus'))
+}
+function updateProviders(reply,message,showFirst=false){
+ const scroll=$('.providerList')?.scrollTop
+ S.connection=reply;S.remote=reply.configured;S.vision=reply.vision
+ if(route==='ai')connectionPage()
+ else if(route==='settings')settings()
  paint()
+ if(!showFirst&&scroll&&$('.providerList'))$('.providerList').scrollTop=scroll
+ say(message)
+}
+async function manageProvider(btn,activate){
+ if(providerBusy)return
+ const id=btn.closest('li').dataset.provider
+ const p=id?S.connection.profiles.find(x=>x.id===id):S.connection
+ if(!p)return say('连接已变更，请刷新页面。')
+ const name=providerLabel(p)
+ if(!activate&&!await askUser('将清除「'+name+'」保存的密钥，其他供应商会保留。',id?'移除':'断开连接',id?'移除供应商':'断开当前连接'))return
+ providerBusy=true
+ btn.disabled=true
+ try{
+  const reply=await api('connection',{action:activate?'default':id?'remove':'disconnect',provider:id})
+  if(activate)assistantChoice=null
+  updateProviders(reply,activate?'已启用 '+name+' · '+reply.model:id?'已移除供应商':'已断开连接',activate)
+ }catch(e){say(e.message)}
+ finally{providerBusy=false;btn.disabled=false}
 }
 function connectionPage(){
- editingProvider=''
+ main.innerHTML=head('连接 AI',importDraft?primary('返回导入','go(importDraft.path)','arrow-left'):'')+profileList()+
+ card('使用说明','<p>选择预设或填写可信的自定义接口。测试和验证会发送简短请求，可能产生费用。只修改超时无需调用模型。</p>'+
+ '<p>使用 AI 时，服务商会收到相关题目、资料片段、图片或作答。请妥善保管密钥。</p>'+tiny('未连接时仍可按原文标记提取文字、练习和批改客观题。'))
+}
+function editProvider(btn){
+ if(providerBusy||providerDialog.open)return
  const c=S.connection
- main.innerHTML=head('连接 AI',importDraft?primary('返回导入','go(importDraft.path)','arrow-left'):'',tiny('填写你自己的云端接口，保存后立即生效。'))+
- '<div class="connectGrid"><section><div class="row between title"><h2 id="editorTitle">模型连接</h2>'+tag(c.status,c.status=='已连接'?'green':c.status=='连接异常'?'red':'')+'</div>'+
- '<label hidden>供应商名称（选填）<input id="providerName" maxlength="60" placeholder="默认使用接口域名"></label>'+
+ editingProvider=btn?btn.closest('li').dataset.provider:c.configured?'new':''
+ editorConfig=editingProvider?c.profiles.find(p=>p.id===editingProvider):c
+ const p=editorConfig
+ if(btn&&!p)return say('供应商已变更，请刷新页面。')
+ providerDialog.innerHTML='<div class="row between title"><h2 id="editorTitle">'+(btn?'编辑供应商':'添加供应商')+'</h2>'+
+ '<button class="plain" aria-label="关闭供应商设置" onclick="providerDialog.close()">'+icon('x')+'</button></div>'+
+ '<div class="providerEditor">'+
  '<div id="services">'+providers.map(([name],i)=>button(name,'preset('+i+')')).join('')+'</div>'+
+ '<label>供应商名称（选填）<input id="providerName" maxlength="60" placeholder="默认使用接口域名" value="'+esc(p?.name||'')+'"></label>'+
  '<div class="keyHeader"><label for="keyInput">API Key</label><a id="getKey" target="_blank" rel="noopener noreferrer">获取密钥 ↗</a></div>'+
  '<div class="secret"><input id="keyInput" type="password" spellcheck="false" autocomplete="off" placeholder="粘贴 API Key"><button class="plain" aria-label="显示或隐藏密钥" onclick="revealKey()">'+icon('eye')+'</button></div>'+
  field('接口地址','<input type="url" spellcheck="false" placeholder="中转站填 https://你的域名 或 https://你的域名/v1" id="serviceUrl">')+
  '<div class="row wrap">'+field('接口格式','<select id="protocol"><option value="chat">Chat Completions</option><option value="messages">Anthropic Messages</option><option value="responses">OpenAI Responses</option></select>')+
- field('模型 ID '+link('获取可用模型','fetchModels(this)'),'<input id="modelId" list="modelList" placeholder="填写服务商提供的模型 ID" spellcheck="false"><datalist id="modelList"></datalist>')+'</div><div id="modelPicker"></div>'+
- '<div class="row wrap timeouts">'+
- field('连接超时（秒）','<input id="connectTimeout" type="number" min="1" max="120" step="1" required inputmode="numeric">'+tiny('等待建立连接，1–120 秒'))+
- field('读取超时（秒）','<input id="readTimeout" type="number" min="1" max="600" step="1" required inputmode="numeric">'+tiny('等待下一段数据，1–600 秒'))+'</div>'+
+ field('默认模型 '+link('获取可用模型',"connectAI('models')"),'<input id="modelId" maxlength="200" placeholder="搜索模型或输入模型 ID" spellcheck="false">')+'</div><div id="modelPicker" class="aiModels"></div>'+
+ timeoutFields(p)+
  '<label class="row"><input type="checkbox" id="vision">模型支持图片识别与图形批改</label>'+
- '<label class="row"><input type="checkbox" id="remember" '+(c.remember?'checked':'')+'>在此 Windows 账户加密保存密钥</label>'+tiny('取消勾选后，密钥仅在这次服务运行期间有效。')+
- '<div id="connectionResult" role="status"></div>'+
- '<div class="actions">'+'<button id="cancelProvider" hidden onclick="connectionPage();paint()">取消编辑</button>'+(c.configured?'<span id="disconnectDefault">'+button('断开连接',"connectAI('disconnect')",'unlink','danger')+'</span>':'')+button('测试连接',"connectAI('test')",'activity')+primary('验证并保存',"connectAI('save')",'check')+'</div></section>'+
- '<div>'+(c.configured?'<section class="connectionCard" onclick="editConnection()"><div class="row between title"><h2>当前连接</h2><button class="link" aria-label="编辑当前连接">'+icon('pencil',16)+'编辑</button></div>'+connectionInfo()+'</section>':card('当前连接',connectionInfo()))+
- profileList()+card('使用说明','<p>可选预设，也可以使用自定义 HTTPS 地址。模型 ID 支持手动填写。</p><p>测试只发送一条简短请求，不包含题目或文件。验证通过后，密钥由 Windows 加密保存。</p><p>启用后，服务商会收到需要识别的资料片段、图片或待批改的作答和原文答案，可能产生费用。请只连接可信服务。</p>'+tiny('未连接时仍可按原文标记提取文字、练习和批改客观题。'))+'</div></div>'
- const i=providers.findIndex(p=>p[1]===c.url)
- preset(i<0?4:i,true)
- for(const el of $$('.connectGrid input,.connectGrid select'))el.addEventListener('input',()=>{
+ '<label class="row"><input type="checkbox" id="remember" '+(p?.remember!==false?'checked':'')+'>在此 Windows 账户加密保存密钥</label>'+tiny('取消勾选后，密钥仅在这次服务运行期间有效。')+
+ '<div class="providerFooter"><div id="connectionResult" role="status"></div>'+
+ '<div class="actions">'+button('取消','providerDialog.close()')+button('测试连接',"connectAI('test')",'activity')+
+ '<button class="primary" id="providerSave" onclick="connectAI(\'save\')">验证并保存</button></div></div></div>'
+ const i=providers.findIndex(row=>row[1]===p?.url)
+ preset(i<0?4:i,!!p)
+ for(const el of $$('.providerEditor input,.providerEditor select'))el.addEventListener('input',()=>{
    $('#connectionResult').textContent=''
-   if(el.id=='serviceUrl'||el.id=='protocol'){
+   if(['serviceUrl','protocol','keyInput'].includes(el.id)){
     keyHint()
-    if($('#modelPicker'))$('#modelPicker').innerHTML=''
+    clearModelPicker()
     if(el.id=='serviceUrl'){
      $('#getKey').hidden=true
      $$('#services button').forEach((b,i)=>b.classList.toggle('selected',i==4))
     }
    }
    if(el.id=='modelId'&&$('#serviceUrl').value==providers[0][1])$('#vision').checked=el.value=='deepseek-flash'
+   if(el.id=='modelId')showModelOptions(el.value)
+   syncProviderSave()
  })
+ paint()
+ providerDialog.showModal()
+ providerDialog.scrollTop=0
+ $('#providerName').focus({preventScroll:true})
 }
+providerDialog.addEventListener('close',()=>{
+ if(providerDialog.open)return
+ providerDialog.replaceChildren()
+ editorConfig=null
+})
 function keyHint(){
- const c=editingConnection()
+ const c=editorConfig
  const same=c&&(c.configured||c.id)&&c.url==$('#serviceUrl').value.trim()&&c.protocol==$('#protocol').value
  $('#keyInput').placeholder=same?'已保存密钥，留空继续使用':'粘贴此接口的 API Key'
 }
@@ -1263,63 +1300,39 @@ function revealKey(){
  paint()
 }
 function preset(i,restore=false){
- const [name,url,protocol,model,vision,href]=providers[i],c=editingConnection()
- if(!restore&&!editingProvider)$('#editorTitle').textContent='模型连接'
+ const [,url,protocol,model,vision,href]=providers[i],c=editorConfig
  $$('#services button').forEach((el,j)=>el.classList.toggle('selected',j===i))
  $('#keyInput').value=''
  $('#keyInput').type='password'
  $('#serviceUrl').value=restore?c.url:url
  $('#protocol').value=restore?c.protocol:protocol
  $('#modelId').value=restore?c.model:model
- if(restore){
-  $('#connectTimeout').value=c.connect_timeout??10
-  $('#readTimeout').value=c.read_timeout??90
- }
- $('#modelList').innerHTML=i==0?opts(['deepseek-flash','deepseek-v4-pro']):''
  $('#vision').checked=restore?c.vision:vision
  $('#getKey').hidden=!href
  $('#getKey').href=href
- if($('#modelPicker'))$('#modelPicker').innerHTML=''
+ clearModelPicker()
  $('#connectionResult').textContent=''
  keyHint()
+ syncProviderSave()
 }
-function pickModel(v){
- if(!v)return
- $('#modelId').value=v
- $('#modelId').dispatchEvent(new Event('input'))
+function clearModelPicker(){
+ const list=$('#modelPicker')
+ list.models=[]
+ list.replaceChildren()
 }
-function connectionTimeouts(){
- const connect=$('#connectTimeout'),read=$('#readTimeout')
- for(const input of [connect,read]){
-  if(input.checkValidity())continue
-  const el=$('#connectionResult')
-  el.className='red'
-  el.textContent=(input===connect?'连接':'读取')+'超时请填写 '+input.min+'–'+input.max+' 秒的整数'
-  input.focus()
-  input.reportValidity()
-  return null
+function showModelOptions(query=''){
+ const list=$('#modelPicker'),input=$('#modelId')
+ list.replaceChildren()
+ for(const name of list.models){
+  if(!name.toLowerCase().includes(query.trim().toLowerCase()))continue
+  list.append(optionButton(name,input.value===name,()=>{
+   input.value=name
+   input.dispatchEvent(new Event('input'))
+   list.replaceChildren()
+   input.focus()
+  }))
  }
- return {connect_timeout:connect.valueAsNumber,read_timeout:read.valueAsNumber}
-}
-async function fetchModels(btn){
- const el=$('#connectionResult')
- const url=$('#serviceUrl').value.trim(),key=$('#keyInput').value.trim(),protocol=$('#protocol').value
- if(!url)return say('请先填写接口地址')
- const timeouts=connectionTimeouts()
- if(!timeouts)return
- btn.disabled=true
- el.className='blue';el.textContent='正在获取该接口可用模型…'
- try{
-  const r=await api('connection',{action:'models',url,key,protocol,provider:editingProvider,...timeouts})
-  const cur=$('#modelId').value.trim()
-  $('#modelList').innerHTML=opts(r.models)
-  $('#modelPicker').innerHTML=field('选择可用模型（共 '+r.models.length+' 个）',sel('modelSelect',r.models,r.models.includes(cur)?cur:'','请选择模型','pickModel(this.value)'))
-  if(!r.models.includes(cur)&&r.models.length==1)pickModel(r.models[0])
-  el.className='green'
-  el.textContent='已获取 '+r.models.length+' 个可用模型，请在下方下拉框直接选择。'
-  $('#modelSelect')?.focus()
- }catch(error){el.className='red';el.textContent=error.message}
- finally{btn.disabled=false}
+ list.scrollTop=0
 }
 function readImageFile(file){
  return new Promise((resolve,reject)=>{
@@ -1368,45 +1381,65 @@ function zoomStep(delta){
  applyZoom()
 }
 function zoomReset(){zoomState.scale=1;zoomState.x=0;zoomState.y=0;applyZoom()}
+function providerData(){
+ return {provider:editingProvider,name:$('#providerName').value.trim(),key:$('#keyInput').value.trim(),
+  url:$('#serviceUrl').value.trim(),model:$('#modelId').value.trim(),protocol:$('#protocol').value,
+  vision:$('#vision').checked,remember:$('#remember').checked,
+  timeouts:{connect_timeout:$('#connectTimeout').valueAsNumber,read_timeout:$('#readTimeout').valueAsNumber}}
+}
+function onlyTimeouts(data){
+ const p=editorConfig
+ return p&&!data.key&&['name','url','model','protocol','vision','remember'].every(k=>data[k]===p[k])&&
+  Object.keys(data.timeouts).some(k=>data.timeouts[k]!==p[k])
+}
+function syncProviderSave(){
+ $('#providerSave').textContent=onlyTimeouts(providerData())?'保存超时设置':'验证并保存'
+}
+providerDialog.addEventListener('cancel',e=>{if(providerBusy)e.preventDefault()})
 async function connectAI(action){
- if(action=='disconnect'&&!confirm('断开默认连接并清除它的密钥？其他供应商会保留。'))return
- const el=$('#connectionResult')
- const data={action,provider:editingProvider,name:$('#providerName').value}
- if(action!='disconnect'){
-  const timeouts=connectionTimeouts()
-  if(!timeouts)return
-  Object.assign(data,timeouts)
-  data.url=$('#serviceUrl').value.trim()
-  data.model=$('#modelId').value.trim()
-  data.key=$('#keyInput').value.trim()
-  data.vision=$('#vision').checked
-  data.remember=$('#remember').checked
-  data.protocol=$('#protocol').value
-  if(!providers.some(p=>p[1]===data.url)&&data.url&&data.key){
-    let u
-    try{u=new URL(data.url)}catch{return say('请输入正确的 HTTPS 接口地址')}
-    const localHttp=u.protocol=='http:'&&(u.hostname=='127.0.0.1'||u.hostname=='localhost')
-    if(u.protocol!='https:'&&!localHttp)return say('只能使用 HTTPS 接口（本机可用 http://127.0.0.1）')
-    if(!confirm('即将把 API Key 发送至 '+u.host+' 验证。请确认该域名属于你信任的服务商。'))return
-  }
+ const panel=$('.providerEditor'),el=$('#connectionResult')
+ if(providerBusy||panel.inert)return
+ const data=providerData(),local=action==='save'&&onlyTimeouts(data)
+ const invalid=panel.querySelector('.timeoutFields input:invalid')
+ el.className='red'
+ if(invalid){
+  el.textContent='请输入 '+invalid.min+'–'+invalid.max+' 之间的整数秒。'
+  invalid.focus()
+  return
  }
- const panel=$('.connectGrid section')
+ if(!local&&!providers.some(p=>p[1]&&p[1]===data.url)){
+  let u
+  try{u=new URL(data.url)}catch{return el.textContent='请输入正确的 HTTPS 接口地址'}
+  const localHttp=u.protocol==='http:'&&['127.0.0.1','localhost'].includes(u.hostname)
+  if(u.protocol!=='https:'&&!localHttp)return el.textContent='只能使用 HTTPS 接口（本机可用 http://127.0.0.1）'
+  if(data.key&&!await askUser('即将把 API Key 发送至 '+u.host+'。请确认该域名属于你信任的服务商。','继续','确认服务商'))return
+ }
+ const saving=action==='save',close=providerDialog.querySelector('.title button')
+ if(saving)providerBusy=close.disabled=true
  panel.inert=true
  el.className='blue'
- el.textContent=action=='disconnect'?'正在断开…':'正在验证接口和模型…'
+ el.textContent=local?'正在保存超时设置…':action==='models'?'正在获取可用模型…':'正在验证接口和模型…'
  try{
-  const reply=await api('connection',data)
-  if(!el.isConnected)return
-  if(action=='test'){
-   el.className='green'
-   el.textContent='测试成功 · '+reply.latency+' ms。点击「验证并保存」启用。'
-  }else{
-   S.connection=reply;S.remote=reply.configured;S.vision=reply.vision
-   connectionPage();paint()
-   $('#connectionResult').className='green'
-   $('#connectionResult').textContent=action=='disconnect'?'已断开，默认连接的密钥已清除。':data.provider?'供应商已保存，可在 AI 助手中切换。':'已连接并保存，新的 AI 请求将使用此模型和超时设置。'
+  const reply=local?await api('ai-timeouts',{provider:data.provider,...data.timeouts}):await api('connection',{action,...data})
+  if(saving){
+   providerDialog.close()
+   updateProviders(reply,local?'超时设置已保存':data.provider?'供应商已保存':'已连接并保存',!data.provider)
+   if(data.provider==='new'&&$('.providerList'))$('.providerList').scrollTop=$('.providerList').scrollHeight
+   return
   }
+  if(!el.isConnected||!providerDialog.open)return
+  el.className='green'
+  if(action==='models'){
+   const list=$('#modelPicker')
+   list.models=reply.models
+   showModelOptions()
+   el.textContent='已获取 '+list.models.length+' 个模型，可搜索或手动填写模型 ID。'
+   list.scrollIntoView({block:'nearest'})
+  }else el.textContent='测试成功 · '+reply.latency+' ms。尚未保存。'
  }catch(error){el.className='red';el.textContent=error.message}
- finally{panel.inert=false}
+ finally{
+  panel.inert=false
+  if(saving)providerBusy=close.disabled=false
+ }
 }
 

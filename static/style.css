@@ -348,14 +348,43 @@ dialog{padding:20px 15px}
 }
 
 
-.connectGrid{display:grid;grid-template-columns:minmax(460px,1.7fr) minmax(280px,1fr);gap:22px;align-items:start}
-.connectGrid p{font-size:13px;color:#55637b}
-.connectGrid label{font-size:14px;color:#293751;font-weight:500}
-.connectGrid label.row{margin-top:2px}
-.connectGrid .row label{min-width:186px;margin:0 0 16px}
-.connectGrid .timeouts{align-items:flex-start}
-.connectGrid .timeouts small{margin-top:4px}
-#services{display:flex;gap:8px;flex-wrap:wrap;padding:6px 0 16px}
+.providerList{list-style:none;padding:0 4px 0 0;margin:0 0 12px;max-height:min(350px,52dvh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--muted) transparent;outline-offset:3px;container-type:inline-size}
+.providerList:focus-visible{outline:2px solid var(--blue);border-radius:12px}
+.providerRow{display:flex;align-items:center;gap:14px;min-height:80px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.providerRow+.providerRow{margin-top:10px}
+.providerRow.inUse{border-color:color-mix(in srgb,var(--blue) 55%,var(--line));background:color-mix(in srgb,var(--blue) 5%,var(--surface))}
+.providerIcon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;background:var(--soft);color:var(--muted);font-size:19px;font-weight:600}
+.inUse .providerIcon{color:var(--surface);background:var(--blue)}
+.providerName,.providerModel{display:flex;align-items:center;gap:6px;min-width:0}
+.providerName b{font-size:15px}
+.providerName b,.providerRow small,.providerModel bdi{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.providerModel{max-width:24%;font-size:13px;color:var(--muted)}
+.inUse .providerModel{color:var(--blue)}
+.providerActions{gap:6px;flex:none}
+.providerActions button{gap:5px;font-size:13px;padding:8px 10px;min-height:38px}
+.providerActions .danger{color:var(--red)}
+@container (max-width:720px){
+ .providerRow{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;padding:12px}
+ .providerName{flex-wrap:wrap;gap:2px 6px}
+ .providerName b{max-width:100%}
+ .providerModel{grid-column:2;max-width:100%}
+ .providerActions{grid-column:1/-1;justify-content:flex-end;margin-top:4px;flex-wrap:wrap}
+ .providerActions button{min-height:44px;padding:8px}
+}
+#decisionText{white-space:pre-wrap;overflow-wrap:anywhere}
+#decision input[hidden],#providerDialog [hidden]{display:none}
+#providerDialog{width:min(610px,94vw);padding-block:0;overscroll-behavior:contain;background:var(--surface)}
+#providerDialog .title,.providerFooter{position:sticky;z-index:1;background:var(--surface);padding:14px 0}
+#providerDialog .title{top:0;margin-bottom:8px;border-bottom:1px solid var(--line)}
+.providerFooter{bottom:0;margin-top:12px;border-top:1px solid var(--line)}
+.providerFooter .actions{margin:0}
+.providerEditor .actions button,.providerEditor input:not([type=checkbox]),.providerEditor select{min-height:44px;scroll-margin-block:80px}
+.providerEditor .row.wrap{align-items:flex-end}
+.providerEditor .row.wrap label{flex:1 1 200px;margin:0}
+.providerEditor .timeoutFields{margin:16px 0;padding-top:14px;border-top:1px solid var(--line)}
+.timeoutFields small{margin-top:4px}
+#modelPicker:not(:empty){margin-top:8px;padding:5px;max-height:min(175px,28dvh);border:1px solid var(--line);border-radius:10px}
+#services{display:flex;gap:8px;flex-wrap:wrap;padding-top:6px}
 #services button{padding:9px 13px}
 #services .selected,.aiQuick{border-color:#bcd2fd;background:#edf4ff;color:#225fe2}
 .keyHeader{display:flex;align-items:center;justify-content:space-between;margin:9px 0 6px}
@@ -364,9 +393,8 @@ dialog{padding:20px 15px}
 .secret{position:relative}
 .secret input{padding-right:44px}
 .secret button{position:absolute;right:8px;top:9px}
-#connectionResult:not(:empty){padding:10px 12px;border-radius:9px;font-size:13px}
-@media(max-width:1060px){.connectGrid{grid-template-columns:minmax(0,1fr);gap:0}}
-@media(max-width:540px){header .wrap button{padding:9px 8px;font-size:12px}.connectGrid .actions{gap:8px}.connectGrid .actions button{padding:9px}#services button{padding:7px 9px}}
+#connectionResult:not(:empty){max-height:16dvh;overflow:auto;margin-bottom:10px;padding:10px 12px;border-radius:9px;font-size:13px}
+@media(max-width:540px){header .wrap button{padding:9px 8px;font-size:12px}.providerEditor .actions{gap:6px}.providerEditor .actions button{padding:8px;font-size:13px}#services button{padding:7px 9px}}
 
 
 .subjectTags{display:flex;flex-wrap:wrap;gap:3px;margin-top:5px}
@@ -451,8 +479,6 @@ dialog{padding:20px 15px}
 .reviewStatus{background:#fff3df;color:#93520b;border-radius:8px;padding:6px 10px}
 .reviewStatus:hover{background:#ffe2ad;color:#743f00}
 
-.connectionCard{cursor:pointer;transition:border-color .15s,background .15s}
-.connectionCard:hover,.connectionCard:focus-within{background:#f8fbff;border-color:#adcbff}
 .masteryState{margin:0 0 14px}
 @media(min-width:901px) and (max-height:830px){nav{gap:3px}nav button{padding-block:9px}}
 

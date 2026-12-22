@@ -4,7 +4,7 @@ const effortNames={'':'默认',off:'关闭',low:'低',medium:'中',high:'高',ma
 let assistantChoice=null
 function renderAssistantControls(chat){
  const c=S.connection
- const key=JSON.stringify([c.url,c.protocol,c.model,c.configured,c.vision,c.profiles])
+ const key=JSON.stringify([c.url,c.protocol,c.model,c.configured,c.vision,c.name,c.profiles?.map(p=>[p.id,p.url,p.model,p.protocol,p.vision])])
  if(assistantChoice?.key!==key){
   assistantChoice={key,provider:'',profile:c.assistant||{model:c.configured?c.model:'',efforts:[]},effort:''}
   chat.web=false
@@ -75,7 +75,7 @@ $('#aiModel').onclick=async event=>{
  const defaults=S.connection,choice=assistantChoice
  const body=assistantPanel('选择模型',event.currentTarget)
  if(!body)return
- const providers=[{...defaults,id:'',name:'默认 · '+new URL(defaults.url).host},...(defaults.profiles||[])]
+ const providers=[{...defaults,id:'',name:'默认 · '+(defaults.name||new URL(defaults.url).host)},...(defaults.profiles||[])]
  body.innerHTML=(providers.length>1?'<select aria-label="选择供应商" id="aiProvider">'+providers.map(p=>
   '<option value="'+esc(p.id)+'" '+(choice.provider===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select>':'')+
   '<input type="search"  maxlength="200" placeholder="搜索模型或输入模型 ID" aria-label="搜索模型或输入模型 ID">'+
@@ -129,8 +129,15 @@ $('#aiModel').onclick=async event=>{
   }catch(e){if(target===c)note.textContent=e.message+'，可手动输入模型 ID。'}
  }
  if(selector){
-  selector.onchange=loadModels
-  body.lastElementChild.textContent='选中模型后切换供应商。不会转发其他供应商的追问记录。解题时会发送本题资料和已有解析。'
+  selector.onchange=()=>{
+   const next=providers.find(p=>p.id===selector.value)
+   if(!next.assistant){note.textContent='请重启知序以启用供应商切换。';selector.value=choice.provider;return}
+   Object.assign(choice,{provider:next.id,profile:next.assistant,effort:''})
+   activeChat.web=false
+   renderAssistantControls(activeChat)
+   loadModels()
+  }
+  body.lastElementChild.textContent='切换供应商会立即启用其默认模型，仅影响本窗口的助手与解题。不会转发其他供应商的追问记录。'
  }
  await loadModels()
 }

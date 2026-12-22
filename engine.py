@@ -67,7 +67,7 @@ def cloud_request(send,url,timeout,**kwargs):
     except requests.exceptions.ReadTimeout:
         pass
     except requests.Timeout:
-        raise CloudError('请求超时，请检查网络或调整「连接 AI」中的超时时间') from None
+        raise CloudError('请求超时，请检查网络或在「设置 → AI 服务」调整超时时间') from None
     except requests.ConnectionError as exc:
         # Requests wraps timeouts while consuming the response body in ConnectionError.
         if not exc.args or not isinstance(exc.args[0],ReadTimeoutError):raise
@@ -96,12 +96,19 @@ def read_saved():
     except Exception:return {}
 
 def startup():
-    conf=read_saved()
-    conf.pop('profiles',None)
-    return conf if conf.get('key') else {}
+    return load_connections()[0]
 
-current=startup()
-profiles=read_saved().get('profiles',{})
+def load_connections():
+    saved=read_saved()
+    extras=saved.pop('profiles',{})
+    try:prefs=timeouts(saved)
+    except CloudError:
+        saved.pop('connect_timeout',None)
+        saved.pop('read_timeout',None)
+        prefs=timeouts(saved)
+    return saved if saved.get('key') else {},extras,prefs
+
+current,profiles,idle_timeout=load_connections()
 
 def connection_for(profile_id):
     if not profile_id:return current
@@ -111,6 +118,7 @@ def connection_for(profile_id):
 
 def profile_info(i,c):
     return dict(id=i,name=c.get('name') or urlsplit(c['url']).hostname,model=c['model'],
+                assistant=assistant_profile(c),
                 connect_timeout=c.get('connect_timeout',CONNECT_TIMEOUT),read_timeout=c.get('read_timeout',READ_TIMEOUT),
                 protocol=c['protocol'],url=c['url'],vision=c.get('vision',False),remember=c.get('remember',True))
 
@@ -150,23 +158,42 @@ def assistant_options(d):
 
 def public():
     with lock:
+        connect,read=timeouts(current) if current else idle_timeout
         return dict(profiles=[profile_info(i,c) for i,c in profiles.items()],assistant=assistant_profile(current) if current else None,
-            model=current.get('model','deepseek-flash'),url=current.get('url',DEFAULT),
+            name=current.get('name',''),model=current.get('model','deepseek-flash'),url=current.get('url',DEFAULT),
             protocol=current.get('protocol','chat'),configured=bool(current),status=condition,
-            connect_timeout=current.get('connect_timeout',CONNECT_TIMEOUT),read_timeout=current.get('read_timeout',READ_TIMEOUT),
+            canSetTimeouts=True,providerEditor=True,connect_timeout=connect,read_timeout=read,
             vision=current.get('vision',True),remember=current.get('remember',True))
 
-def save(conf,extras):
+def save(conf,extras,*,timeout_only=None):
     # Caller holds lock. Commit both sets of credentials in one DPAPI envelope.
-    global current,condition,profiles
+    global current,condition,profiles,idle_timeout
+    # Preserve non-secret preferences even without a remembered default key.
+    fallback=timeout_only or (timeouts(conf) if conf else idle_timeout)
     stored=dict(conf) if conf.get('remember') else {}
+    stored.update(connect_timeout=fallback[0],read_timeout=fallback[1])
     remembered={i:c for i,c in extras.items() if c.get('remember')}
     if remembered:stored['profiles']=remembered
     encrypted=win32crypt.CryptProtectData(json.dumps(stored).encode(),'Zhixu',None,None,None,1)
     token=base64.b64encode(encrypted).decode()
     set_key(str(ENV),'STUDY_AI_DPAPI',token)
-    if current is not conf:condition='已连接' if conf else '未连接'
+    if timeout_only is None and current is not conf:condition='已连接' if conf else '未连接'
+    idle_timeout=fallback
     current,profiles=conf,extras
+
+def save_timeouts(d):
+    if 'connect_timeout' not in d or 'read_timeout' not in d:raise CloudError('请填写连接和读取超时时间')
+    provider=d.get('provider','')
+    if not isinstance(provider,str):raise CloudError('请选择供应商')
+    connect,read=timeouts(d)
+    with lock:
+        old=connection_for(provider)
+        updated=dict(old,connect_timeout=connect,read_timeout=read)
+        if provider:
+            save(current,{**profiles,provider:updated})
+        else:
+            save(updated if current else {},profiles,timeout_only=(connect,read))
+    return public()
 
 def configure(d):
     action=d.get('action')
@@ -184,8 +211,14 @@ def configure(d):
                 else:save(current,extras)
         return public()
     old={} if provider=='new' else connection_for(provider)
-    # The assistant only sends a provider ID when listing its saved models.
-    timeout=timeouts({**old,**d})
+    timeout=timeouts(old) if old or provider else idle_timeout
+    if 'timeouts' in d:
+        prefs=d['timeouts']
+        if not isinstance(prefs,dict) or not {'connect_timeout','read_timeout'}<=prefs.keys():
+            raise CloudError('请填写连接和读取超时时间')
+        timeout=timeouts(prefs)
+    elif 'connect_timeout' in d or 'read_timeout' in d:
+        raise CloudError('请刷新页面，在「设置 → AI 服务」单独保存超时时间')
     if action=='models':
         protocol=d.get('protocol','chat')
         url=endpoint(d.get('url',''),protocol)
@@ -218,8 +251,9 @@ def configure(d):
     if not key or not re.fullmatch(r'[!-~]{1,4096}',key):raise CloudError('请输入当前接口的 API Key')
     candidate=dict(key=key,model=model,url=url,protocol=protocol,vision=bool(d.get('vision')),remember=bool(d.get('remember',True)),
                    connect_timeout=timeout[0],read_timeout=timeout[1])
-    if provider:
-        name=d.get('name','').strip() or urlsplit(url).hostname
+    name=d.get('name',old.get('name','')).strip()
+    if provider or name:
+        name=name or urlsplit(url).hostname
         if not name.isprintable() or len(name)>60:raise CloudError('连接名称请使用 1 至 60 个可见字符')
         candidate['name']=name
     assistant_profile(candidate)
@@ -232,7 +266,9 @@ def configure(d):
                 if provider!='new' and profiles.get(provider) is not old:raise CloudError('连接已变更，请刷新后重试')
                 idx=uuid.uuid4().hex if provider=='new' else provider
                 save(current,{**profiles,idx:candidate})
-            else:save(candidate,profiles)
+            else:
+                if current is not old:raise CloudError('默认连接已变更，请刷新后重试')
+                save(candidate,profiles)
     return dict(**public(),latency=round((time.monotonic()-start)*1000))
 
 def safe_detail(text,secret=''):

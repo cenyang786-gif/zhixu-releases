@@ -201,8 +201,8 @@ with tempfile.TemporaryDirectory() as temp:
                 assert app.get(c,'banks',extra)['name']=='新导入的题库'
             manage()
             p.click('.bankDanger summary')
-            p.once('dialog',lambda d:d.accept())
             click('删除整个题库')
+            p.locator('#decision .primary').click()
             expect(p.locator('main .openTrash')).to_contain_text('回收站 · 1')
             assert ordered(run)==[ids[5]]
             app.init()
@@ -210,8 +210,8 @@ with tempfile.TemporaryDirectory() as temp:
             p.click('.openTrash')
             expect(p.locator('.trashEntry')).to_contain_text('整个题库 · 30 题')
             p.locator('#modal').screenshot(path=str(out/'回收站.png'))
-            p.once('dialog',lambda d:d.dismiss())
             click('彻底删除')
+            p.keyboard.press('Escape')
             click('恢复')
             expect(p.locator('#modal')).to_be_hidden()
             assert not errors,errors

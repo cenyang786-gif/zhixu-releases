@@ -119,14 +119,14 @@ with sync_playwright() as pw:
     assert t.locator('.qrow').count()==3
     click('开始练习')
     assert t.locator('#runSubject').input_value()=='虚拟化'
-    click('开始')
+    t.locator('#startAction button').click()
     t.wait_for_selector('#work')
     assert t.locator('.numbers button').count()==3
     click('返回题库')
     t.locator('.courseCard',has_text='软件体系结构').click()
     click('模拟考试')
     assert t.locator('#runSubject').input_value()=='软件体系结构'
-    click('开始')
+    click('开始考试')
     t.wait_for_selector('#clock')
     assert t.locator('.numbers button').count()==1
     click('返回题库')

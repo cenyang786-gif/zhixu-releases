@@ -51,7 +51,7 @@ async function report(id){
 }
 async function retry(){await api('retry',{f:bid});render(true)}
 async function reparseFile(){
- if(!confirm(currentReport.template?'重新按模板读取这份资料？已手动核对的题目将保留。':'重新解析这份资料，并对纯知识点自动出题？已手动核对的题目将保留。'))return
+ if(!await askUser(currentReport.template?'重新按模板读取这份资料？已手动核对的题目将保留。':'重新解析这份资料，并对纯知识点自动出题？已手动核对的题目将保留。','重新解析'))return
  await api('reparse',{f:bid});render(true)
 }
 async function checkFile(){
@@ -217,14 +217,16 @@ async function readRegion(btn){
   if(!valid())return
   if(result.needs_vision){
    if(!S.remote||!S.connection.vision)return info.textContent='选区没有可复制的文字。请连接支持图片的模型并开启图片识别，或手动输入。'
-   if(!confirm('选区没有可复制的文字。将框内图片发给云端模型 '+S.connection.model+' 识别？服务商可能按用量收费。'))return info.textContent='已取消，未发送图片。'
+   if(!await askUser('选区没有可复制的文字。将框内图片发给云端模型 '+S.connection.model+' 识别？服务商可能按用量收费。','发送图片'))return info.textContent='已取消，未发送图片。'
+   if(!valid())return
    info.textContent='云端正在识别框选区域…'
    method='云端识别'
    result=await api('region-text',{...data,cloud:true})
   }
   if(!valid())return
   if(snapshot().some((v,i)=>v!==before[i]))return info.textContent='你刚刚修改了答案，已保留修改。需要时请重新提取。'
-  if((ans.value.trim()||rects.acrop||reviewImg.preview)&&!confirm('用提取的文字替换当前答案和答案图？保存后生效。\n\n'+result.text.slice(0,240)))return info.textContent='已保留原答案。'
+  if((ans.value.trim()||rects.acrop||reviewImg.preview)&&!await askUser('用提取的文字替换当前答案和答案图？保存后生效。\n\n'+result.text.slice(0,240),'替换答案'))return info.textContent='已保留原答案。'
+  if(!valid())return
   clearCrop('acrop');clearReviewImg();setSrc(f,p)
   ans.value=result.text
   ans.focus({preventScroll:true})
@@ -267,7 +269,7 @@ async function saveReview(){
  say('已保存核对结果')
 }
 async function dismissQuestion(){
- if(!confirm('确认这段不是题目？原文件和排除记录将保留。'))return
+ if(!await askUser('确认这段不是题目？原文件和排除记录将保留。','排除题目'))return
  await api('dismiss',{id:editing.id});modal.close();render(true)
 }
 
@@ -283,7 +285,7 @@ function healthCard(rows){
   count?button('只重识别异常题','repairFile(this)','refresh-cw'):'')
 }
 async function repairFile(btn){
- if(!confirm('只尝试修复可定位的异常题。知识点出题会发送相关片段。若已连接视觉模型，扫描题复核会发送对应整页图片。云端调用可能产生费用。已手动修改的题目会保留，已浏览或作答的题不会替换题干或题型。'))return
+ if(!await askUser('只尝试修复可定位的异常题。知识点出题会发送相关片段。若已连接视觉模型，扫描题复核会发送对应整页图片。云端调用可能产生费用。已手动修改的题目会保留，已浏览或作答的题不会替换题干或题型。','开始复核'))return
  btn.disabled=true;btn.textContent='正在复核…'
  try{
   const r=await api('repair',{f:bid})
@@ -306,7 +308,7 @@ function choiceRows(values){
  return values.map((v,i)=>'<div class="row space"><strong>'+String.fromCharCode(65+i)+'</strong><textarea rows="2" aria-label="选项 '+String.fromCharCode(65+i)+'">'+esc(v)+'</textarea>'+
  '<button class="plain" aria-label="删除选项 '+String.fromCharCode(65+i)+'" onclick="resizeChoices('+i+')">'+icon('trash-2')+'</button></div>').join('')
 }
-function resizeChoices(index){
+async function resizeChoices(index){
  const values=$$('#choiceRows textarea').map(x=>x.value)
  if(index<0){
   if(values.length>=8)return say('最多 8 个选项')
@@ -315,7 +317,7 @@ function resizeChoices(index){
   if(values.length<=2)return say('至少保留两个选项')
   if(index<values.length-1){
    const ans=$('#customAns')||$('#ans')
-   if(ans.value&&!confirm('后面的字母将前移，请重新填写标准答案。'))return
+   if(ans.value&&!await askUser('后面的字母将前移，请重新填写标准答案。','移除选项'))return
    ans.value=''
   }
   values.splice(index,1)
@@ -334,7 +336,7 @@ function choiceData(){
  return {stem:stem.value,choices:$$('#choiceRows textarea').map(x=>x.value),...(type?{type}:{type:current.q.type})}
 }
 async function undoQuestion(id){
- if(!confirm('恢复到上次修改前的题目和答案？'))return
+ if(!await askUser('恢复到上次修改前的题目和答案？','恢复'))return
  await api('undo-edit',{id})
  modal.close()
  await render(true)
@@ -347,7 +349,7 @@ async function showDuplicates(){
  (merged.length?'<h3>已合并 · 全题库</h3>'+merged.map(x=>'<div class="list"><div class="grow excerpt">'+esc(question(x.kept)?.body)+'</div>'+link('恢复副本 '+x.q,'restoreCopy('+x.q+')')+'</div>').join(''):''),true)
 }
 async function mergeCopies(keep,ids){
- if(!confirm('保留这个版本，合并其余副本？可以在重复题对照中恢复。'))return
+ if(!await askUser('保留这个版本，合并其余副本？可以在重复题对照中恢复。','合并副本'))return
  await api('merge',{b:bid,keep,ids})
  modal.close();await render(true);await showDuplicates()
 }

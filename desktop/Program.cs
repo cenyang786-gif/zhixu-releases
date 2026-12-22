@@ -13,7 +13,7 @@ using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyTitle("知序刷题")]
 [assembly: System.Reflection.AssemblyProduct("知序刷题")]
-[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.1.0")]
 
 class StudyWindow: Form {
     static readonly string Root=Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\');
@@ -181,7 +181,7 @@ class StudyWindow: Form {
                 await web.ExecuteScriptAsync("go('ai')");
                 for(int i=0;i<60;i++){
                     await Task.Delay(120);
-                    report=await web.ExecuteScriptAsync("document.querySelector('#keyInput')?.type");
+                    report=await web.ExecuteScriptAsync("(()=>{if(!document.querySelector('#keyInput'))Array.from(document.querySelectorAll('#main button')).find(b=>b.getAttribute('onclick')==='editProvider()')?.click();return document.querySelector('#keyInput')?.type})()");
                     if(report.Contains("password"))break;
                 }
                 if(!report.Contains("password"))throw new Exception("连接页面加载失败");

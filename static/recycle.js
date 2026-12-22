@@ -113,7 +113,7 @@ async function restoreTrash(id,btn){
 }
 async function purgeTrash(id,btn){
  const t=S.trash.find(t=>t.id===id)
- if(!t||!confirm('彻底删除「'+t.name+'」中的「'+t.title+'」及相关记录（'+t.amount+' 题）？\n彻底删除后无法恢复。'))return
+ if(!t||!await askUser('彻底删除「'+t.name+'」中的「'+t.title+'」及相关记录（'+t.amount+' 题）？\n彻底删除后无法恢复。','彻底删除'))return
  btn.disabled=true
  try{
   const result=await api('purge-deletion',{id,permanent:true})
